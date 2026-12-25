@@ -22,7 +22,7 @@ class TextTest {
         assertEquals("Стоп", wake.strip("Окей, очкы, стоп"))
         assertNull(wake.strip("Где мои очки?"))
         assertNull(wake.strip("Окей, хорошо, пойдём"))
-        assertEquals("что это", wake.strip("Окей, Рая, что это")?.trimEnd('?'))
+        assertEquals("Что это?", wake.strip("Окей, Рая, что это?"))
         assertNull(wake.strip("Я сказал ему окей, очки остались дома"))
     }
 
