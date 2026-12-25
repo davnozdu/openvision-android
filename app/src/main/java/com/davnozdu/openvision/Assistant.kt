@@ -99,6 +99,8 @@ class Assistant(
     private var dialog = false
     /** The photo that is on its way from the glasses. */
     private var shooting: Job? = null
+    /** The newest photo did not come out: the one before it is not «the last». */
+    private var missed = false
     /** «Сделай…» before a pause, see [Scrap]. */
     private var begun = ""
     private var startedAt = System.currentTimeMillis()
@@ -213,11 +215,15 @@ class Assistant(
         CommandModel.release()
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val taping = Dispatchers.IO.limitedParallelism(1)
+
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
         if (!busy()) speaker.loudness.hear(pcm, n)
         val current = recorder ?: return
-        current.sound(pcm.copyOf(n), 16_000)
+        // Aside: a slow storage must not keep «стоп» from being heard.
+        if (current.needsHeadset) { val copy = pcm.copyOf(n); val heard = System.nanoTime() / 1000; scope.launch(taping) { current.sound(copy, 16_000, heard) } }
         // Say it at once: the walk goes on, and nothing more is being recorded.
         if (current.failure != null) scope.launch { if (recorder === current) run { sayRecorded() } }
     }
@@ -277,7 +283,7 @@ class Assistant(
         state.update { it.copy(recording = false, cameraOn = false) }
         val files = withContext(NonCancellable + Dispatchers.IO) { current.finish() }
         filmed = current.files.map { it.toString() }
-        return current.failure ?: if (files > 0) "Видео сохранено в галерею." else "Видео не записалось, очки не прислали картинку."
+        return current.failure ?: if (files > 0 && current.lost) "Видео сохранено, но часть записи пропала." else if (files > 0) "Видео сохранено в галерею." else "Видео не записалось, очки не прислали картинку."
     }
 
     private fun busy() = state.value.stage == Stage.THINKING || state.value.stage == Stage.SPEAKING
@@ -565,6 +571,8 @@ class Assistant(
     private fun shootAside(eye: CameraSource, fine: Boolean) {
         cameraIdle?.cancel()
         val before = shooting
+        val talk = startedAt
+        val said = state.value.lines.lastOrNull { it.fromUser }?.text
         shooting = scope.launch {
             // The time of this one begins when the one before has arrived.
             before?.join()
@@ -573,8 +581,7 @@ class Assistant(
                 val photo = shoot(eye, true, FULL_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
                 Log.i(TAG, "photo saved")
-                keep(photo, false)
-                remember()
+                if (talk == startedAt) { keep(photo, false, said); remember() }
                 ""
             } catch (e: CameraException) { e.message.orEmpty()
             } catch (e: IOException) { Log.w(TAG, "photo not saved", e); "Снимок не сохранился, проверьте место на телефоне."
@@ -586,7 +593,8 @@ class Assistant(
     }
 
     private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, quick: Boolean = limit == PHOTO_MS): Photo {
-        withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { return it }
+        missed = true
+        withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { missed = false; return it }
         Log.w(TAG, "no photo in time")
         if (recorder == null) eye.close()
         throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
@@ -606,13 +614,15 @@ class Assistant(
     private fun answerLater(question: String, save: Boolean = true) {
         val fresh = !LocalCommand.last(question)
         val before = shooting
+        val talk = startedAt
+        var stored = false
         if (fresh) cameraIdle?.cancel()
         val taking = if (!fresh) null else scope.async {
             before?.join()
             cameraIdle?.cancel()
             shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
                 closeCameraLater()
-                if (save) withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
+                if (save) withContext(Dispatchers.IO) { try { taken.save(context); stored = true } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
             }
         }
         if (taking != null) shooting = taking
@@ -620,21 +630,29 @@ class Assistant(
             val said = StringBuilder()
             val began = SystemClock.elapsedRealtime()
             try {
-                val photo = if (taking != null) taking.await() else { before?.join(); last() }
+                val photo = if (taking != null) taking.await() else {
+                    val coming = before?.isActive == true
+                    before?.join()
+                    if (coming && missed) throw CameraException("Последний снимок не получился")
+                    last()
+                }
+                // Another talk has begun: the picture is in the gallery, but its question is over.
+                if (talk != startedAt) return@launch
                 Log.i(TAG, "picture for the question after ${SystemClock.elapsedRealtime() - began} ms")
-                if (withTimeoutOrNull(READ_MS) { converse(question, photo, if (!fresh) "" else if (save) "Снимок к этой просьбе уже сделан и сохранён в галерею" else "Снимок к этой просьбе уже сделан") { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
+                if (withTimeoutOrNull(READ_MS) { converse(question, photo, if (!fresh) "" else if (stored) "Снимок к этой просьбе уже сделан и сохранён в галерею" else if (save) "Снимок к этой просьбе сделан, но в галерею он не сохранился: скажи об этом" else "Снимок к этой просьбе уже сделан") { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
             } catch (e: CameraException) { said.clear(); said.append(e.message.orEmpty())
             } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); said.clear(); said.append("Про снимок ответить не получилось: нет связи с ИИ.")
             } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); said.clear(); said.append("Про снимок ответить не получилось.")
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); said.clear(); said.append("Камера очков не отвечает, снимка нет.") }
             Log.i(TAG, "answer about the picture after ${SystemClock.elapsedRealtime() - began} ms")
-            if (said.isNotBlank()) aloud(said.toString())
+            if (said.isNotBlank() && talk == startedAt) aloud(said.toString())
         }
     }
 
     /** Something that was got ready aside: after whoever is speaking now, and then the microphone stays closed. */
     private suspend fun aloud(text: String) {
-        withTimeoutOrNull(ALOUD_MS) { state.first { !busy() && it.live.isEmpty() } }
+        // No room for it all this time: it stays to be read, and whoever is speaking is not cut short.
+        if (withTimeoutOrNull(ALOUD_MS) { state.first { !busy() && it.live.isEmpty() } } == null) { line(false, text); return }
         run {
             // In the middle of a talk the next question may follow.
             fulfilled = !dialog
@@ -822,7 +840,7 @@ class Assistant(
         val whole = photo != null || picture != null || !state.value.cameraOn
         val shown = photo ?: picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else null
         if (photo == null) picture = null
-        if (shown != null) keep(shown, false)
+        if (shown != null) keep(shown, false, question)
         turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(if (note.isEmpty()) question else "$question\n\n[$note]", shown.whole()) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
         // Sent along with the question, but not kept in the talk: tomorrow it is out of date.
         val facts = if (shown != null) "" else tools.facts(question)
@@ -865,6 +883,8 @@ class Assistant(
             }
             snap?.let { keep(it, true); turn += image("Снимок с камеры:", it, true) }
         }
+        // Meanwhile another talk has begun: it knows nothing of this one.
+        if (talk != startedAt) return
         // The next questions carry a lighter copy, or each of them would send the megabytes again.
         if (shown != null && whole) turn[0] = image(question, shown, true)
         history += turn
@@ -939,19 +959,19 @@ class Assistant(
     }
 
     /** Puts pictures or videos under the last thing said by the owner or by the assistant. */
-    private fun attach(media: List<String>, toUser: Boolean) {
+    private fun attach(media: List<String>, toUser: Boolean, said: String? = null) {
         if (media.isEmpty()) return
         state.update { now ->
-            val i = now.lines.indexOfLast { it.fromUser == toUser }
+            val i = now.lines.indexOfLast { it.fromUser == toUser && it.text == said }.takeIf { it >= 0 } ?: now.lines.indexOfLast { it.fromUser == toUser }
             if (i < 0) now else now.copy(lines = now.lines.toMutableList().also { it[i] = it[i].copy(media = it[i].media + media) })
         }
     }
 
     /** The picture as the model saw it. The answer does not wait for it to be written. */
-    private fun keep(photo: Photo, detailed: Boolean) {
+    private fun keep(photo: Photo, detailed: Boolean, said: String? = null) {
         if (settings.keepTalks == 0 || !settings.keepPictures) return
         val name = "${System.currentTimeMillis()}.jpg"
-        attach(listOf(name), toUser = true)
+        attach(listOf(name), toUser = true, said)
         scope.launch(Dispatchers.IO) {
             try { History.folder(context).resolve(name).writeBytes(photo.forModel(detailed)) } catch (e: IOException) { Log.w(TAG, "picture not kept", e) }
         }
@@ -994,7 +1014,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val READ_MS = 45_000L
         /** The whole picture in the best quality comes slowly over Bluetooth, but nobody waits for it. */
         private const val FULL_MS = 75_000L
-        private const val ALOUD_MS = 30_000L
+        private const val ALOUD_MS = 120_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 2
         /** So long a dialog waits for the next words. */

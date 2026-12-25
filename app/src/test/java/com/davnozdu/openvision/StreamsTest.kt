@@ -77,4 +77,20 @@ class StreamsTest {
         assertEquals("call_0", sent.getString("id"))
         assertEquals("{}", sent.getJSONObject("function").getString("arguments"))
     }
+
+    /** A connection that broke off in the middle of an order: nothing may be carried out. */
+    @Test fun brokenCallIsNotCarriedOut() {
+        fun reply(arguments: String, reason: String? = null) = StreamedReply().apply {
+            accept(JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("finish_reason", reason ?: JSONObject.NULL).put("delta", JSONObject().put("tool_calls", org.json.JSONArray()
+                .put(JSONObject().put("index", 0).put("id", "a").put("function", JSONObject().put("name", "take_photo").put("arguments", arguments))))))))
+        }
+        fun refused(what: () -> Unit) = try { what(); false } catch (_: com.davnozdu.openvision.llm.LlmException) { true }
+        assertEquals(true, refused { reply("{\"sa").toolCalls() })
+        assertEquals(true, refused { reply("{\"sa").message() })
+        assertEquals(true, refused { reply("{}").check(closed = false) })
+        assertEquals(true, refused { reply("{}", "length").check(closed = true) })
+        assertEquals(false, refused { reply("{}").check(closed = true) })
+        assertEquals(false, refused { reply("", "tool_calls").apply { check(closed = false) }.toolCalls() })
+        assertEquals(false, refused { StreamedReply().check(closed = false) })
+    }
 }

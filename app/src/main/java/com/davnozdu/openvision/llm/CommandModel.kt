@@ -4,9 +4,10 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import com.davnozdu.openvision.text.ModelAnswer
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -28,8 +29,11 @@ object CommandModel {
     private const val PATIENCE = 400
     /** The first time she reads the whole list of the commands. */
     private const val WARMING = 5000
+    /** What is left for the answer itself after waiting. */
+    private const val LEAST = 150
     private const val MOST_TOKENS = 96
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "commands") }.asCoroutineDispatcher()
+    private val free = Mutex()
     private var handle = 0L
     private var system = ""
 
@@ -52,18 +56,25 @@ object CommandModel {
     suspend fun remove(context: Context) = withContext(thread) { shut(); file(context).delete() }
 
     /** Null when there is no model, or it failed or was too slow. */
-    suspend fun ask(context: Context, phrase: String, patience: Int = PATIENCE): Reply? = withContext(thread) {
+    suspend fun ask(context: Context, phrase: String, patience: Int = PATIENCE): Reply? {
+        val began = System.nanoTime()
+        fun passed() = (System.nanoTime() - began) / 1_000_000
+        // She may still be reading the list of the commands: that is not waited for longer than for an answer.
+        var got = false
+        withTimeoutOrNull(patience.toLong()) { free.lock(); got = true }
+        if (!got) { Log.i(TAG, "still busy after ${passed()} ms"); return null }
+        return try { withContext(thread) { answer(context, phrase, (patience - passed()).toInt().coerceAtLeast(LEAST), ::passed) } } finally { free.unlock() }
+    }
+
+    private fun answer(context: Context, phrase: String, patience: Int, passed: () -> Long): Reply? =
         try {
-            if (!open(context)) return@withContext null
+            if (!open(context)) return null
             if (system.isEmpty()) system = context.assets.open("command_model.txt").bufferedReader().use { it.readText() }
-            val began = System.nanoTime()
             val text = NativeCommands.nativeAsk(handle, ModelAnswer.prompt(system, phrase).toByteArray(), MOST_TOKENS, patience)?.decodeToString()?.trim()
-            val millis = (System.nanoTime() - began) / 1_000_000
+            val millis = passed()
             Log.i(TAG, if (text == null) "no answer in $millis ms" else "answered in $millis ms")
             text?.let { Reply(it.ifEmpty { "Не команда." }, millis) }
-        } catch (e: CancellationException) { throw e
         } catch (e: LinkageError) { Log.w(TAG, "no engine", e); null }
-    }
 
     /** Loads the model before the first phrase. */
     suspend fun warm(context: Context) { ask(context, "привет", WARMING) }

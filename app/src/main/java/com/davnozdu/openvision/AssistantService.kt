@@ -182,7 +182,7 @@ class AssistantService : LifecycleService() {
         focus.give()
         assistant?.close()
         speaker?.close()
-        listener?.stop()
+        listener?.stop(wait = false)
         route?.close()
         Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "") }
         super.onDestroy()

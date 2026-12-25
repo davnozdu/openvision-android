@@ -83,6 +83,8 @@ class GlassesCamera(
     suspend fun openVideo(onStream: (Stream) -> Unit): Stream = lock.withLock { ensureStreaming(onStream).stream }
 
     override suspend fun record(recorder: VideoRecorder, onEnd: () -> Unit) = lock.withLock {
+        // After a break the former stream is still being waited for, and with it no new one would be begun.
+        recording?.cancel(); recording = null
         close()
         quality = VideoQuality.HIGH
         frameRate = 30
@@ -102,6 +104,7 @@ class GlassesCamera(
     private suspend fun recordWith(recorder: VideoRecorder, sound: AudioCodec?, onEnd: () -> Unit) {
         codec = sound
         recorder.soundRate = if (sound != null) 48_000 else 16_000
+        if (sound == null) recorder.onHeadsetNeeded()
         ensureStreaming { stream ->
             recording = scope.launch {
                 launch(Dispatchers.IO) {
@@ -156,16 +159,19 @@ class GlassesCamera(
         wifi
     }
 
-    /** Raises Wi-Fi while the Bluetooth video runs, then starts the video anew over it; the picture stands still for a moment. */
-    suspend fun sharpen(onStream: (Stream) -> Unit) {
-        val current = lock.withLock { session } ?: return
-        val up = WifiLink.open(current) ?: return
+    /** Raises Wi-Fi while the Bluetooth video runs, then starts the video anew over it; the picture stands still for a moment. false: nothing has changed. */
+    suspend fun sharpen(onStream: (Stream) -> Unit): Boolean {
+        val current = lock.withLock { session } ?: return false
+        val up = WifiLink.open(current) ?: return false
+        // It is there, whatever happened minutes ago.
+        bluetoothUntil = 0
         try {
             lock.withLock {
-                if (camera == null || session !== current) return
+                if (camera == null || session !== current) return false
                 dropCamera()
                 ensureStreaming(onStream)
             }
+            return true
         } finally { up.close() }
     }
 
@@ -173,7 +179,9 @@ class GlassesCamera(
     suspend fun photoAmidVideo(onPhoto: suspend (Photo?) -> Unit, onStream: (Stream) -> Unit) = lock.withLock {
         val link = WifiLink.open(connect())
         try {
-            onPhoto(fullPhoto())
+            if (link != null) bluetoothUntil = 0
+            // Somebody looks at the video meanwhile: without Wi-Fi a lighter photo, and Wi-Fi is not waited for once more.
+            onPhoto(if (link != null) fullPhoto() else fullPhoto(false, PhotoResolution.LARGE))
             ensureStreaming(onStream)
         } finally { link?.close() }
         Unit
@@ -202,6 +210,7 @@ class GlassesCamera(
         val connected = ms()
         val link = if (large) WifiLink.open(current) else null
         val fast = link != null
+        if (fast) bluetoothUntil = 0
         var added: Camera? = null
         current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true))
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> Log.w(TAG, "full photo: ${error.description}") })
@@ -309,7 +318,8 @@ class GlassesCamera(
             Log.i(TAG, "asking for Wi-Fi, $wifiBitrate bit/s")
             scope.launch {
                 withTimeoutOrNull(2 * CONNECT_MS) {
-                    while (stream.state.value != StreamState.STREAMING) {
+                    while (true) {
+                        val runs = stream.state.value == StreamState.STREAMING
                         if (index.getInt(lifecycle) > 0) {
                             usual.forEach(::set)
                             real = null
@@ -318,6 +328,7 @@ class GlassesCamera(
                             Log.w(TAG, "no Wi-Fi link, Bluetooth with $bitrate bit/s")
                             break
                         }
+                        if (runs) break
                         delay(20)
                     }
                 }

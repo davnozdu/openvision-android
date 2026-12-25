@@ -38,18 +38,20 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
         if (tools != null) body.put("tools", tools)
         return request("$base/chat/completions", key, body, this::explain) { connection ->
             val reply = StreamedReply()
+            var closed = false
             connection.inputStream.bufferedReader().use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     currentCoroutineContext().ensureActive()
                     if (!line.startsWith("data:")) continue
                     val data = line.substring(5).trim()
-                    if (data == "[DONE]") break
+                    if (data == "[DONE]") { closed = true; break }
                     if (data.isEmpty()) continue
                     val text = reply.accept(JSONObject(data))
                     if (text.isNotEmpty()) onText(text)
                 }
             }
+            reply.check(closed)
             reply
         }
     }

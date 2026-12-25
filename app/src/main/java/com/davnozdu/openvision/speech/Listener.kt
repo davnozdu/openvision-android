@@ -31,7 +31,8 @@ class Listener(
     /** Several languages at once cost as many times the work, so all three are on only while translating. */
     fun translate(on: Boolean) { languages = if (on) ALL else RUSSIAN; resetAsked = true }
 
-    fun stop() { running = false; worker.join(3000) }
+    /** Without [wait] it lets go of the microphone a moment later by itself. */
+    fun stop(wait: Boolean = true) { running = false; if (wait) worker.join(3000) }
 
     @SuppressLint("MissingPermission") // the service starts only with RECORD_AUDIO granted
     private fun run() {

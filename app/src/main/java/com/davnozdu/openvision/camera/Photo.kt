@@ -66,7 +66,7 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Галерея недоступна")
         try {
             (resolver.openOutputStream(uri) ?: throw IOException("Галерея недоступна")).use { it.write(bytes) }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+            if (resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) != 1) throw IOException("Галерея не приняла снимок")
         } catch (e: IOException) { resolver.delete(uri, null, null); throw e }
     }
 

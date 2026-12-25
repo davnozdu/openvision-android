@@ -153,7 +153,7 @@ class FeedService : LifecycleService() {
             val quick = glasses.openQuickly(::pass)
             Log.i(TAG, "video ${if (quick) "over Bluetooth" else "at once over Wi-Fi"} after ${SystemClock.elapsedRealtime() - began} ms")
             if (quick) better = lifecycleScope.launch {
-                try { glasses.sharpen(::pass); Log.i(TAG, "sharp after ${SystemClock.elapsedRealtime() - began} ms") } catch (e: CameraException) { Log.w(TAG, "not sharper", e) }
+                try { Log.i(TAG, "${if (glasses.sharpen(::pass)) "sharp" else "not sharper, no Wi-Fi"} after ${SystemClock.elapsedRealtime() - began} ms") } catch (e: CameraException) { Log.w(TAG, "not sharper", e) }
             }
             // ChatGPT sends nothing more: this returns when it closes the camera.
             withContext(Dispatchers.IO) { client.getInputStream().read() }

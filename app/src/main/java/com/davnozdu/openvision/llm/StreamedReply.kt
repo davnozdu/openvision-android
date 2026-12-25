@@ -1,19 +1,24 @@
 package com.davnozdu.openvision.llm
 
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** Puts a streamed chat completion together: its text and its tool calls. */
 class StreamedReply {
     private val text = StringBuilder()
     private val calls = mutableListOf<JSONObject>()
+    /** Why the model stopped; empty while it has not said so. */
+    private var stopped = ""
 
     data class Call(val id: String, val name: String, val arguments: JSONObject)
 
     /** Takes one chunk, returns the text it brought. */
     fun accept(chunk: JSONObject): String {
         chunk.optJSONObject("error")?.let { throw LlmException(it.optString("message", "Ошибка сервера ИИ")) }
-        val delta = chunk.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return ""
+        val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: return ""
+        if (!choice.isNull("finish_reason")) stopped = choice.optString("finish_reason")
+        val delta = choice.optJSONObject("delta") ?: return ""
         delta.optJSONArray("tool_calls")?.let { list -> for (i in 0 until list.length()) merge(list.getJSONObject(i)) }
         val piece = if (delta.isNull("content")) "" else delta.optString("content")
         text.append(piece)
@@ -39,11 +44,18 @@ class StreamedReply {
 
     val content get() = text.toString()
 
+    /** Half an answer can be read aloud, but an order that was cut off must not be carried out. [closed]: the stream itself was ended properly. */
+    fun check(closed: Boolean) {
+        if (calls.isNotEmpty() && (!closed && stopped.isEmpty() || stopped == "length" || stopped == "content_filter")) throw LlmException("Ответ ИИ оборвался")
+    }
+
     fun toolCalls(): List<Call> = calls.mapIndexed { i, c ->
         if (c.optString("id").isEmpty()) c.put("id", "call_$i")
         val f = c.getJSONObject("function")
-        Call(c.getString("id"), f.getString("name"), runCatching { JSONObject(f.getString("arguments")) }.getOrDefault(JSONObject()))
+        Call(c.getString("id"), f.getString("name"), arguments(f.getString("arguments")))
     }
+
+    private fun arguments(said: String) = if (said.isBlank()) JSONObject() else try { JSONObject(said) } catch (_: JSONException) { throw LlmException("Ответ ИИ оборвался") }
 
     /** This reply as the assistant message of the next request. */
     fun message(): JSONObject {

@@ -36,8 +36,9 @@ class VideoRecorder(private val context: Context) {
     }
 
     private val info = MediaCodec.BufferInfo()
-    /** 48 kHz straight from the glasses, or 16 kHz of the headset microphone. Changes only before the first file. */
+    /** 48 kHz straight from the glasses, or 16 kHz of the headset microphone. Another rate needs another encoder. */
     @Volatile var soundRate = HEADSET_RATE
+        set(rate) { synchronized(this) { if (field != rate) { endSound(); field = rate } } }
     val needsHeadset get() = soundRate == HEADSET_RATE
     /** The glasses sent no sound of their own; called from the video's thread. */
     var onHeadsetNeeded: () -> Unit = {}
@@ -62,6 +63,9 @@ class VideoRecorder(private val context: Context) {
     val files = java.util.concurrent.CopyOnWriteArrayList<Uri>()
     var saved = 0
         private set
+    /** A file could not be finished, though others may have been. */
+    @Volatile var lost = false
+        private set
     /** Why the recording broke off, if it did. */
     @Volatile var failure: String? = null
         private set
@@ -79,8 +83,7 @@ class VideoRecorder(private val context: Context) {
                 if (soundFormat == null && now() - openedUs < SOUND_WAIT_US) return
                 if (soundFormat == null && soundRate != HEADSET_RATE) {
                     Log.w(TAG, "no direct sound, taking the headset")
-                    encoder?.release(); encoder = null
-                    soundRate = HEADSET_RATE; soundUs = 0; openedUs = now()
+                    soundRate = HEADSET_RATE; openedUs = now()
                     onHeadsetNeeded()
                     return
                 }
@@ -105,12 +108,12 @@ class VideoRecorder(private val context: Context) {
     private fun Piece.note(line: String) { try { motion?.write(line) } catch (e: IOException) { Log.w(TAG, "motion not written", e) } }
 
     /** Sound at another rate than the chosen one is another microphone's and is left out. */
-    @Synchronized fun sound(pcm: ShortArray, rate: Int) {
+    @Synchronized fun sound(pcm: ShortArray, rate: Int, heardUs: Long = now()) {
         if (closed || failure != null || rate != soundRate) return
         try {
             val encoder = this.encoder ?: openEncoder().also { this.encoder = it }
             // Counted by samples; after a gap in the microphone it catches up with the clock.
-            val began = now() - pcm.size * 1_000_000L / rate
+            val began = heardUs - pcm.size * 1_000_000L / rate
             if (began - soundUs > 300_000) soundUs = began
             var at = 0
             while (at < pcm.size) {
@@ -127,32 +130,55 @@ class VideoRecorder(private val context: Context) {
         } catch (e: IllegalStateException) { fail(e) }
     }
 
-    private fun drain(encoder: MediaCodec) {
+    /** true: that was the last of it. */
+    private fun drain(encoder: MediaCodec, waitUs: Long = 0): Boolean {
         while (true) {
-            val output = encoder.dequeueOutputBuffer(info, 0)
+            val output = encoder.dequeueOutputBuffer(info, waitUs)
             if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { soundFormat = encoder.outputFormat; continue }
-            if (output < 0) break
+            if (output < 0) return false
+            val last = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
             val p = piece
             val time = info.presentationTimeUs - (p?.startUs ?: 0)
-            if (p != null && p.sound >= 0 && time > p.lastSoundUs && time >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+            if (p != null && info.size > 0 && p.sound >= 0 && time > p.lastSoundUs && time >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                 p.lastSoundUs = time
                 info.presentationTimeUs = time
                 p.muxer.writeSampleData(p.sound, encoder.getOutputBuffer(output)!!, info)
             }
             encoder.releaseOutputBuffer(output, false)
+            if (last) return true
         }
     }
 
+    /** The encoder still holds the last tenth of a second: it is asked for before the file is closed. The next sound begins anew. */
+    private fun endSound() {
+        val old = encoder
+        encoder = null
+        if (old != null) {
+            if ((piece?.sound ?: -1) >= 0) try {
+                val input = old.dequeueInputBuffer(50_000)
+                if (input >= 0) {
+                    old.queueInputBuffer(input, 0, 0, soundUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    val until = now() + SOUND_END_US
+                    while (!drain(old, 10_000) && now() < until) Unit
+                }
+            } catch (e: IllegalStateException) { Log.w(TAG, "the end of the sound is lost", e) }
+            old.runCatching { stop() }
+            old.release()
+        }
+        soundFormat = null
+        soundUs = 0
+        openedUs = 0
+    }
+
     /** Another stream is about to begin, with a clock of its own. */
-    @Synchronized fun cut() { finishPiece(); shiftUs = null; config = null }
+    @Synchronized fun cut() { endSound(); finishPiece(); shiftUs = null; config = null }
 
     /** Closes the last file; returns how many were saved. */
     @Synchronized fun finish(): Int {
         if (closed) return saved
         closed = true
+        endSound()
         finishPiece()
-        encoder?.runCatching { stop() }
-        encoder?.release()
         return saved
     }
 
@@ -207,7 +233,7 @@ class VideoRecorder(private val context: Context) {
             context.contentResolver.update(p.uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             saved++
             files += p.uri
-        } else context.contentResolver.delete(p.uri, null, null)
+        } else { lost = true; context.contentResolver.delete(p.uri, null, null) }
     }
 
     private fun now() = System.nanoTime() / 1000
@@ -215,6 +241,7 @@ class VideoRecorder(private val context: Context) {
     private companion object {
         const val TAG = "VideoRecorder"
         const val HEADSET_RATE = 16_000
+        const val SOUND_END_US = 300_000L
         const val SOUND_WAIT_US = 2_000_000L
         /** One and a half frames at 30 a second. */
         const val GAP_US = 50_000L
