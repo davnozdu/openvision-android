@@ -11,6 +11,7 @@ import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Order
+import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.VoiceCommand
@@ -181,6 +182,25 @@ class TextTest {
         // Different every time: nothing to learn.
         for (c in listOf(LocalCommand.Call("позвони маме"), LocalCommand.TakeNote("хлеб"), LocalCommand.Remind(5, "суп"))) assertNull(Learned.name(Understood(local = c)))
         assertNull(Learned.name(Understood(VoiceCommand.STOP)))
+    }
+
+    @Test fun aScrapOfAPhraseDoesNotEndTheTalk() {
+        fun stop(phrase: String) = ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"stop\"}<end_function_call>", phrase).voice
+        for (t in listOf("Сделай", "Фото", "Ну давай сделай")) assertNull(t, stop(t))
+        for (t in listOf("Ладно, хватит болтать", "Помолчи немного", "Всё, остановись")) assertEquals(t, VoiceCommand.STOP, stop(t))
+    }
+
+    @Test fun theCallItselfIsNotARequest() {
+        for (t in listOf("Хей", "Хей, мета.", "Хеймета", "Hey Meta", "Эй, мэта! Эй, мета!", "Ну", "Э…", "")) assertEquals(t, "", Scrap.clean(t))
+        assertEquals("Сделай фото", Scrap.clean("Хей, мета, сделай фото"))
+        for (t in listOf("Метан опасен?", "Да", "Нет", "Стоп", "Сделай фото", "Эйнштейн кто такой", "Хватит", "Метро далеко?")) assertEquals(t, Scrap.clean(t))
+        assertEquals(true, Scrap.unfinished("Сделай"))
+        for (t in listOf("Сделай фото", "Стоп", "Громче")) assertEquals(t, false, Scrap.unfinished(t))
+        assertEquals("Сделай фото", Scrap.join("Сделай.", "Фото"))
+        assertEquals("Сделай фото", Scrap.join("Сделай", "Сделай фото"))
+        fun volume(phrase: String) = ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"volume_up\"}<end_function_call>", phrase).voice
+        assertNull(volume("Давай"))
+        assertEquals(VoiceCommand.LOUDER, volume("Плохо слышно"))
     }
 
     @Test fun orderIsKnownByItsFirstWord() {

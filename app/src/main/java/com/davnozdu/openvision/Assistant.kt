@@ -12,6 +12,7 @@ import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.Order
+import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.VoiceCommand
@@ -39,11 +40,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -75,6 +78,7 @@ class Assistant(
     private var picture: Photo? = null
     private var asked = false
     /** What the small model has understood and the owner has not confirmed yet. */
+    private class TooLong : IOException()
     private class Doubt(val phrase: String, val command: String, val done: Understood) { var askedAt = 0L }
     private var doubt: Doubt? = null
     /** A command was carried out: there is nothing to talk about, and the microphone closes at once. */
@@ -83,6 +87,8 @@ class Assistant(
     private var ordered = false
     /** Only the word itself was said, the rest is still to come: until when it is waited for. */
     private var orderUntil = 0L
+    /** «Сделай…» before a pause, see [Scrap]. */
+    private var begun = ""
     private var startedAt = System.currentTimeMillis()
     private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
@@ -124,10 +130,24 @@ class Assistant(
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
                 else if (VoiceCommand.of(text) == VoiceCommand.STOP) finish()
                 else if (bargesIn(text)) { interrupt(); handle(BargeIn.words(text, answered())) }
-            called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else handle(called)
+            called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else hear(called)
             state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
-            state.value.stage == Stage.LISTENING -> handle(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
+            state.value.stage == Stage.LISTENING -> hear(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
         }
+    }
+
+    /** Only a whole request is carried out; for the rest of it she goes on listening. */
+    private fun hear(text: String) {
+        val asked = Scrap.clean(text)
+        if (asked.isEmpty() || Scrap.unfinished(asked)) {
+            Log.i(TAG, "not a request yet")
+            if (asked.isNotEmpty()) begun = asked
+            keepListening()
+            return
+        }
+        val whole = Scrap.join(begun, asked)
+        begun = ""
+        handle(whole)
     }
 
     /** The last answer, of which an echo may still be heard. */
@@ -145,6 +165,7 @@ class Assistant(
 
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
+        begun = ""
         if (busy()) interrupt()
         if (settings.ownModel) scope.launch { CommandModel.warm(context) }
         if (settings.ready) scope.launch { try { settings.client().warm() } catch (e: IOException) { Log.i("Assistant", "not warmed: ${e.message}") } catch (_: org.json.JSONException) { } }
@@ -332,7 +353,7 @@ class Assistant(
                 // Nothing is said when the music starts, so nothing is asked.
                 else if (settings.askRight && !ordered && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
             }
-            Log.i(TAG, "small model: ${if (understood.known) "a command" else "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
+            Log.i(TAG, "small model: ${understood.voice ?: understood.local?.let { it::class.simpleName } ?: "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
             perform(text, understood)
         }
     }
@@ -385,7 +406,9 @@ class Assistant(
         when (command) {
             is LocalCommand.Photo -> {
                 val eye = lens(command.phone)
-                val photo = eye.captureBest()
+                // The glasses need 7 to 15 seconds: without a word it looks as if she had not heard.
+                say("Снимаю.")
+                val photo = shoot(eye, true)
                 closeCameraLater()
                 withContext(Dispatchers.IO) { photo.save(context) }
                 keep(photo, false)
@@ -451,6 +474,13 @@ class Assistant(
         else -> phoneCamera
     }
 
+    private suspend fun shoot(eye: CameraSource, best: Boolean): Photo {
+        withTimeoutOrNull(PHOTO_MS) { if (best) eye.captureBest() else eye.capture() }?.let { return it }
+        Log.w(TAG, "no photo in time")
+        if (recorder == null) eye.close()
+        throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
+    }
+
     /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */
     private fun volume(up: Boolean) {
         val audio = context.getSystemService(AudioManager::class.java)
@@ -507,7 +537,7 @@ class Assistant(
         meeting = null
         state.update { it.copy(meeting = false) }
         if (said.transcript.isEmpty()) { speak("Я ничего не услышал, конспекта нет."); return }
-        run {
+        run(SUMMARY_MS) {
             if (noKey()) return@run
             val order = "Ты составляешь конспект встречи по расшифровке. В ней есть ошибки распознавания и нет имён говорящих, ничего не додумывай. Без разметки. " +
                 "Первая строка: название встречи до шести слов. Вторая строка: суть одним предложением для произнесения вслух. Затем разделы «Главное», «Решения», «Дела» короткими строками; пустой раздел пропусти."
@@ -549,16 +579,25 @@ class Assistant(
     }
 
     /** One turn: thinking, speaking, then waiting for a follow-up question. */
-    private fun run(turn: suspend () -> Unit) {
+    private fun run(limit: Long = SILENCE_MS, turn: suspend () -> Unit) {
         window?.cancel()
         answer?.cancel()
         state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
         answer = scope.launch {
             try {
-                turn()
+                coroutineScope {
+                    // Whatever hangs, she does not keep silent for ever.
+                    val watch = launch { delay(limit); if (state.value.stage == Stage.THINKING) throw TooLong() }
+                    turn()
+                    watch.cancel()
+                }
                 doubt?.takeIf { it.askedAt == 0L }?.let { say("Верно?"); it.askedAt = SystemClock.elapsedRealtime() }
             } catch (e: CancellationException) { throw e
             } catch (e: CameraException) { doubt = null; say(e.message.orEmpty())
+            } catch (e: TooLong) {
+                Log.w(TAG, "nothing in $limit ms")
+                doubt = null
+                say("Слишком долго нет ответа. Попробуйте ещё раз.")
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) {
                 Log.w(TAG, "glasses", e)
                 say("Камера очков не отвечает. Попробуйте ещё раз.")
@@ -614,7 +653,7 @@ class Assistant(
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        photo = photo ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { if (save || detailed) it.captureBest() else it.capture() }.also { closeCameraLater() }
+                        photo = photo ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { shoot(it, save || detailed) }.also { closeCameraLater() }
                         if (save) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
@@ -738,6 +777,10 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
     companion object {
         private const val TAG = "Assistant"
         private const val DOUBT_MS = 30_000L
+        /** So long she may think without a word. */
+        private const val SILENCE_MS = 30_000L
+        private const val SUMMARY_MS = 120_000L
+        private const val PHOTO_MS = 20_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6

@@ -94,11 +94,16 @@ object ModelAnswer {
         }
     }
 
+    private const val VOLUME = "гром|звук|тих|тиш|слыш|прибав|убав|ор(е|и)|крич|глух|оглох"
+
     /** Of these it is too often mistaken: the subject itself must have been named. */
     private val about: Map<String, Regex> = listOf("time" to "врем|час", "date" to "числ|дат|день", "location" to "где (я|мы)( |$)|адрес|улиц|нахо", "battery" to "заряд|батаре|аккумул|процент|разряд",
         "flashlight_on" to "фонар|свет|темно", "flashlight_off" to "фонар|свет", "media_play" to "(^| )(вкл|продолж|игра|запус|постав|воспр)", "media_pause" to "музык|песн|трек|плеер|пауз|мелоди|спотиф",
         "media_next" to "след|дальше|друг|перекл", "media_prev" to "пред|прошл|назад|верн", "translator_on" to "перевод", "translator_off" to "перевод",
-        "meeting_on" to "конспект|встреч|разговор|записывай", "meeting_off" to "конспект|встреч").associate { it.first to Regex(it.second) }
+        "meeting_on" to "конспект|встреч|разговор|записывай", "meeting_off" to "конспект|встреч",
+        // A scrap of a phrase looks like it too, and then the talk would end without a word.
+        "volume_up" to VOLUME, "volume_down" to VOLUME, "set_volume" to VOLUME,
+        "stop" to "стоп|хват|молч|тих|тиш|стан|прекра|довольн|достат|заткн|отбой|отмен|законч|конч|заверш|не надо|(^| )все( |$)").associate { it.first to Regex(it.second) }
 
     private fun particular(name: String, phrase: String): LocalCommand? = when (name) {
         "set_timer" -> Slots.timer(phrase)

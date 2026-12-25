@@ -2,7 +2,10 @@ package com.davnozdu.openvision.llm
 
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -96,9 +99,16 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
                 }
                 if (code !in 200..299) throw explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
                 // After a whole answer the connection is kept for the next question.
-                read(connection)
+                coroutineScope {
+                    var whole = false
+                    // The server may fall silent in the middle: then too the socket is closed, or it would be waited for a minute.
+                    val guard = launch { try { awaitCancellation() } finally { if (!whole) thread { connection.disconnect() } } }
+                    read(connection).also { whole = true; guard.cancel() }
+                }
             } catch (t: Throwable) {
                 connection.disconnect()
+                // Closed by «стоп», it is not a failure of the network.
+                currentCoroutineContext().ensureActive()
                 throw t
             }
         }

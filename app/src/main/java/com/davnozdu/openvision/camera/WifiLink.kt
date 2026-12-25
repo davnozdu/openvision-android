@@ -22,7 +22,7 @@ internal class WifiLink private constructor(private val lease: Any) : AutoClosea
         private const val DEVICE = "com.meta.wearable.acdc.sdk.api.LinkedDevice"
         private const val HIGH = 2
         private const val ATTRIBUTION = 1
-        private const val WAIT_MS = 10_000L
+        private const val WAIT_MS = 8_000L
 
         /** null when there is no such link: then everything goes on over Bluetooth. */
         suspend fun open(session: DeviceSession): WifiLink? {
