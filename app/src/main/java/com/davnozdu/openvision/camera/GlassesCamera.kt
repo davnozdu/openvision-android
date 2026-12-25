@@ -135,8 +135,8 @@ class GlassesCamera(
 
     /** A separate photo, at once and over Bluetooth: for Wi-Fi the glasses alone need three seconds, and only then would they take it.
      * It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
-    override suspend fun captureBest(quick: Boolean, fine: Boolean, onTaken: () -> Unit): Photo {
-        val best = lock.withLock { if (recording != null) null else fullPhoto(fine || overWifi, if (quick) PhotoResolution.MEDIUM else photoSize, onTaken) }
+    override suspend fun captureBest(quick: Boolean, fine: Boolean): Photo {
+        val best = lock.withLock { if (recording != null) null else fullPhoto(fine || overWifi, if (quick) PhotoResolution.MEDIUM else photoSize) }
         return best ?: capture()
     }
 
@@ -186,7 +186,7 @@ class GlassesCamera(
         } finally { dropCamera() }
     }
 
-    private suspend fun fullPhoto(large: Boolean = true, smaller: PhotoResolution = photoSize, onTaken: () -> Unit = {}): Photo? {
+    private suspend fun fullPhoto(large: Boolean = true, smaller: PhotoResolution = photoSize): Photo? {
         val began = System.nanoTime()
         fun ms() = (System.nanoTime() - began) / 1_000_000
         checkAccess()
@@ -204,8 +204,7 @@ class GlassesCamera(
             return coroutineScope {
                 val failed = async(start = CoroutineStart.UNDISPATCHED) { photo.errors.first() }
                 val taken = async(start = CoroutineStart.UNDISPATCHED) { photo.photoStream.first() }
-                // The first bytes come: the shutter has gone, one may look away.
-                val coming = launch(start = CoroutineStart.UNDISPATCHED) { photo.transferProgressStream.first(); Log.i(TAG, "photo: taken after ${ms()} ms"); onTaken() }
+                val coming = launch(start = CoroutineStart.UNDISPATCHED) { photo.transferProgressStream.first(); Log.i(TAG, "photo: taken after ${ms()} ms") }
                 val data = withTimeoutOrNull(FULL_PHOTO_MS) {
                     val ready = async { photo.state.first { it == PhotoState.STARTED } }
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }

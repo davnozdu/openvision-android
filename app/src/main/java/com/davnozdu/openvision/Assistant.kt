@@ -36,7 +36,6 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -407,12 +406,9 @@ class Assistant(
         when (command) {
             is LocalCommand.Photo -> {
                 val eye = lens(command.phone)
-                // The tone at once: she has understood. «Снято» only when it is true; the picture itself comes later.
-                speaker.chime()
-                val taken = shootAside(eye, command.fine)
-                val done = withTimeoutOrNull(TAKEN_MS) { taken.await() } != null
-                val whose = if (eye === phoneCamera && camera !== phoneCamera) " телефоном" else ""
-                say(if (done) "Снято$whose." else "Снимаю$whose, кадр придёт в галерею.")
+                // Nothing is waited for: the shutter is heard in the glasses, and she is free for the next command.
+                shootAside(eye, command.fine)
+                say(if (eye === phoneCamera && camera !== phoneCamera) "Снимаю телефоном." else "Снимаю.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -478,13 +474,11 @@ class Assistant(
         withTimeoutOrNull(PHONE_MS) { act() } ?: throw TooLong()
 
     /** Nobody waits for the picture: it comes into the gallery by itself, and only a failure is told. */
-    private fun shootAside(eye: CameraSource, fine: Boolean): CompletableDeferred<Unit> {
+    private fun shootAside(eye: CameraSource, fine: Boolean) {
         cameraIdle?.cancel()
-        val taken = CompletableDeferred<Unit>()
         scope.launch {
             val trouble = try {
-                val photo = shoot(eye, true, ASIDE_MS, fine) { taken.complete(Unit) }
-                taken.complete(Unit)
+                val photo = shoot(eye, true, ASIDE_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
                 Log.i(TAG, "photo saved")
                 keep(photo, false)
@@ -494,17 +488,15 @@ class Assistant(
             } catch (e: IOException) { Log.w(TAG, "photo not saved", e); "Снимок не сохранился, проверьте место на телефоне."
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет." }
             closeCameraLater()
-            // While it is waited for, whoever waits tells it.
-            if (trouble.isEmpty() || taken.completeExceptionally(CameraException(trouble))) return@launch
+            if (trouble.isEmpty()) return@launch
             answer?.join()
             fulfilled = true
             speak(trouble)
         }
-        return taken
     }
 
-    private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, onTaken: () -> Unit = {}): Photo {
-        withTimeoutOrNull(limit) { if (best) eye.captureBest(limit == PHOTO_MS, fine, onTaken) else eye.capture() }?.let { return it }
+    private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false): Photo {
+        withTimeoutOrNull(limit) { if (best) eye.captureBest(limit == PHOTO_MS, fine) else eye.capture() }?.let { return it }
         Log.w(TAG, "no photo in time")
         if (recorder == null) eye.close()
         throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
@@ -831,8 +823,6 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L
         private const val ASIDE_MS = 25_000L
-        /** So long «Снято» is waited for. */
-        private const val TAKEN_MS = 4_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6
