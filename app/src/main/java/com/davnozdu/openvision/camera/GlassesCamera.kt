@@ -68,7 +68,7 @@ class GlassesCamera(
     override suspend fun record(recorder: VideoRecorder, onEnd: () -> Unit) = lock.withLock {
         close()
         quality = VideoQuality.HIGH
-        frameRate = 24
+        frameRate = 30
         var allowed = false
         Wearables.checkPermissionStatus(Permission.MICROPHONE).fold(onSuccess = { allowed = it == PermissionStatus.Granted }, onFailure = { _, _ -> })
         try {

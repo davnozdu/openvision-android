@@ -30,6 +30,9 @@ class VideoRecorder(private val context: Context) {
         var sound = -1
         var lastVideoUs = -1L
         var lastSoundUs = -1L
+        var frames = 0
+        var gaps = 0
+        var longestUs = 0L
     }
 
     private val info = MediaCodec.BufferInfo()
@@ -83,7 +86,11 @@ class VideoRecorder(private val context: Context) {
                 config?.let { piece = begin(it, width, height, time) }
             }
             val p = piece ?: return
-            p.lastVideoUs = maxOf(time - p.startUs, p.lastVideoUs + 1)
+            val before = p.lastVideoUs
+            p.lastVideoUs = maxOf(time - p.startUs, before + 1)
+            // Frames carry the time they were taken at, so only a frame lost in the glasses makes the video jerk.
+            if (before >= 0) (p.lastVideoUs - before).let { if (it > GAP_US) p.gaps++; if (it > p.longestUs) p.longestUs = it }
+            p.frames++
             info.set(0, data.size, p.lastVideoUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             p.muxer.writeSampleData(p.video, ByteBuffer.wrap(data), info)
             p.note("f,${p.lastVideoUs},$ptsUs,${now()}\n")
@@ -176,6 +183,7 @@ class VideoRecorder(private val context: Context) {
         val good = runCatching { p.muxer.stop() }.onFailure { Log.e(TAG, "file not finished", it) }.isSuccess
         p.muxer.release()
         p.file.close()
+        Log.i(TAG, "${p.frames} frames in ${p.lastVideoUs / 1000} ms, ${p.gaps} gaps, longest ${p.longestUs / 1000} ms")
         runCatching { p.motion?.close() }
         if (good) {
             context.contentResolver.update(p.uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
@@ -189,6 +197,8 @@ class VideoRecorder(private val context: Context) {
         const val TAG = "VideoRecorder"
         const val HEADSET_RATE = 16_000
         const val SOUND_WAIT_US = 2_000_000L
+        /** One and a half frames at 30 a second. */
+        const val GAP_US = 50_000L
         const val SEGMENT_US = 10 * 60 * 1_000_000L
     }
 }
