@@ -10,6 +10,7 @@ import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Order
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.VoiceCommand
@@ -180,6 +181,13 @@ class TextTest {
         // Different every time: nothing to learn.
         for (c in listOf(LocalCommand.Call("позвони маме"), LocalCommand.TakeNote("хлеб"), LocalCommand.Remind(5, "суп"))) assertNull(Learned.name(Understood(local = c)))
         assertNull(Learned.name(Understood(VoiceCommand.STOP)))
+    }
+
+    @Test fun orderIsKnownByItsFirstWord() {
+        assertEquals("сделай фото", Order.of("Команда, сделай фото"))
+        assertEquals("Включи фонарик.", Order.of("Рая, команда. Включи фонарик."))
+        assertEquals("", Order.of("Команда…"))
+        for (t in listOf("Сделай фото", "Командир корабля", "Какая команда победила?")) assertNull(t, Order.of(t))
     }
 
     @Test fun answerToIsItRight() {

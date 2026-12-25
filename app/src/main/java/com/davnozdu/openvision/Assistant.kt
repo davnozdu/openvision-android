@@ -11,6 +11,7 @@ import com.davnozdu.openvision.camera.VideoRecorder
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
+import com.davnozdu.openvision.text.Order
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.VoiceCommand
@@ -78,6 +79,10 @@ class Assistant(
     private var doubt: Doubt? = null
     /** A command was carried out: there is nothing to talk about, and the microphone closes at once. */
     private var fulfilled = false
+    /** It began with the word «команда», see [Order]. */
+    private var ordered = false
+    /** Only the word itself was said, the rest is still to come: until when it is waited for. */
+    private var orderUntil = 0L
     private var startedAt = System.currentTimeMillis()
     private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
@@ -152,6 +157,7 @@ class Assistant(
     fun show(photo: Photo) {
         interrupt()
         fulfilled = false
+        ordered = false
         picture = photo
         speak("Вижу картинку. Что вы хотите о ней узнать?")
     }
@@ -293,8 +299,18 @@ class Assistant(
         scope.launch { try { Lessons.edit(context, change) } catch (e: IOException) { Log.w(TAG, "lesson not kept", e) } }
     }
 
-    private fun handle(text: String) {
+    private fun handle(said: String) {
         doubt = null
+        val order = Order.of(said)
+        if (order != null && order.isEmpty()) {
+            orderUntil = SystemClock.elapsedRealtime() + DOUBT_MS
+            speaker.chime()
+            keepListening()
+            return
+        }
+        ordered = order != null || SystemClock.elapsedRealtime() < orderUntil
+        orderUntil = 0
+        val text = order ?: said
         fulfilled = false
         when (AssistantName.of(text)) {
             AssistantName.GEMINI -> { hand(Callee.GEMINI); return }
@@ -314,7 +330,7 @@ class Assistant(
             if (name != null) {
                 if (Learned.refused(lessons, text, name)) understood = Understood()
                 // Nothing is said when the music starts, so nothing is asked.
-                else if (settings.askRight && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
+                else if (settings.askRight && !ordered && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
             }
             Log.i(TAG, "small model: ${if (understood.known) "a command" else "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
             perform(text, understood)
@@ -558,8 +574,10 @@ class Assistant(
             remember()
             speaker.awaitSilence()
             forgetHeard()
-            val over = fulfilled
+            // An order ends the talk too, unless she had to ask something: «По какому номеру?»
+            val over = fulfilled || ordered && state.value.lines.lastOrNull()?.text?.trimEnd()?.endsWith("?") != true
             fulfilled = false
+            ordered = false
             if (doubt != null) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
         }
     }
