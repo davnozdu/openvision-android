@@ -2,6 +2,8 @@ name: Build
 on:
   push:
     branches: [main]
+    # Words alone make no new version for the phones.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 permissions:
   contents: write
