@@ -40,7 +40,8 @@ class HevcView(private val surface: Surface) : AutoCloseable {
             while (true) {
                 val output = decoder.dequeueOutputBuffer(info, wait)
                 if (output >= 0) { decoder.releaseOutputBuffer(output, pacer.showAt(info.presentationTimeUs, now) * 1000); shown++; wait = 0 }
-                else if (output != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) break
+                else if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) Log.i("HevcView", "picture ${decoder.outputFormat.getInteger(MediaFormat.KEY_WIDTH)}x${decoder.outputFormat.getInteger(MediaFormat.KEY_HEIGHT)}")
+                else break
             }
         } catch (e: IllegalStateException) {
             // MediaCodec.CodecException too: start again from the next key frame.

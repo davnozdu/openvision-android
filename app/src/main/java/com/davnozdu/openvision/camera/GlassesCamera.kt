@@ -1,6 +1,7 @@
 package com.davnozdu.openvision.camera
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
@@ -181,38 +182,46 @@ class GlassesCamera(
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> lastError = error.description })
         val opened = added ?: run { close(); throw CameraException("Камера очков не включилась" + reason(lastError)) }
         camera = opened
-        if (frameRate > 2) raiseBitrate(opened.stream)
-        if (frameRate > 2 && wifi) askForWifi(opened.stream)
+        if (frameRate > 2) tune(opened.stream)
         onStream(opened.stream)
         opened.stream.start().onFailure { error, _ -> lastError = error.description }
-        if (withTimeoutOrNull(if (wifi) 2 * CONNECT_MS else CONNECT_MS) { opened.stream.state.first { it == StreamState.STREAMING } } == null) {
+        if (withTimeoutOrNull(2 * CONNECT_MS) { opened.stream.state.first { it == StreamState.STREAMING } } == null) {
             close()
             throw CameraException("Камера очков не включилась" + reason(lastError))
         }
         return opened
     }
 
-    /** On iOS the video comes over Wi-Fi; on Android the SDK asks the Meta AI app for Bluetooth only, though it can ask for Wi-Fi Direct as well.
-     * Here it asks for Wi-Fi first and by itself falls back to Bluetooth when Meta AI refuses or the link does not come up. */
-    private fun askForWifi(stream: Stream) {
-        try {
-            val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
-            val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
-            for (owner in listOf(manager, lifecycle)) owner.javaClass.getDeclaredField("targetStates").apply { isAccessible = true }.set(owner, listOf(WIFI, BLUETOOTH))
-            Log.i(TAG, "asking for Wi-Fi first")
-        } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed, Bluetooth stays", e) }
-    }
-
-    /** The SDK asks the glasses for 750 kbit/s at most, whatever the size of the picture, and has no setting for it.
-     * Bluetooth carries more; the glasses themselves go lower when it does not. */
-    private fun raiseBitrate(stream: Stream) {
+    /** The SDK asks the glasses for 750 kbit/s at most and, on Android, for a Bluetooth link only; it has no settings for either.
+     * Its link code can do Wi-Fi Direct as well, and Meta AI gives that when asked (docs/wifi-direct.md): so ask for it first.
+     * When it does not come up, the SDK itself goes on to Bluetooth, which carries much less. */
+    private fun tune(stream: Stream) {
         try {
             val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
-            val field = format.javaClass.getDeclaredField("bitRate").apply { isAccessible = true }
-            val before = field.getInt(format)
-            field.setInt(format, bitrate)
-            Log.i(TAG, "bitrate $before -> ${field.getInt(format)}")
-        } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed, its own bitrate stays", e) }
+            fun set(name: String, value: Int) = format.javaClass.getDeclaredField(name).apply { isAccessible = true }.setInt(format, value)
+            size?.let { (width, height) -> set("width", width); set("height", height) }
+            set("bitRate", bitrate)
+            if (!wifi || SystemClock.elapsedRealtime() < bluetoothUntil) return
+            val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
+            val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
+            val index = lifecycle.javaClass.getDeclaredField("targetIndex").apply { isAccessible = true }
+            for (owner in listOf(manager, lifecycle)) owner.javaClass.getDeclaredField("targetStates").apply { isAccessible = true }.set(owner, listOf(WIFI, BLUETOOTH))
+            set("bitRate", wifiBitrate)
+            Log.i(TAG, "asking for Wi-Fi, $wifiBitrate bit/s")
+            scope.launch {
+                withTimeoutOrNull(2 * CONNECT_MS) {
+                    while (stream.state.value != StreamState.STREAMING) {
+                        if (index.getInt(lifecycle) > 0) {
+                            set("bitRate", bitrate)
+                            bluetoothUntil = SystemClock.elapsedRealtime() + WIFI_AGAIN_MS
+                            Log.w(TAG, "no Wi-Fi link, Bluetooth with $bitrate bit/s")
+                            break
+                        }
+                        delay(20)
+                    }
+                }
+            }
+        } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed, its own link and bitrate stay", e) }
     }
 
     /** The running session, or a new one. */
@@ -269,10 +278,16 @@ class GlassesCamera(
     }
 
     companion object {
-        /** Limit for the live video, bit/s. Measured: 1100 keeps 30 frames, at 1300 Bluetooth falls behind after some seconds. */
+        /** Limit for the live video over Bluetooth, bit/s. Measured: 1100 keeps 30 frames, at 1300 Bluetooth falls behind after some seconds. */
         @Volatile var bitrate = 1_100_000
-        /** An experiment, switched on from the computer. */
-        @Volatile var wifi = false
+        /** The same over Wi-Fi: the glasses take 5000 and refuse 6000. */
+        @Volatile var wifiBitrate = 5_000_000
+        @Volatile var wifi = true
+        /** Another size of the picture, for measuring from the computer. */
+        @Volatile var size: Pair<Int, Int>? = null
+        /** After a failure Wi-Fi is left alone for a while: waiting for it takes 15 seconds. */
+        @Volatile private var bluetoothUntil = 0L
+        private const val WIFI_AGAIN_MS = 5 * 60_000L
         /** The SDK's own numbers of the links. */
         private const val WIFI = 2
         private const val BLUETOOTH = 1
