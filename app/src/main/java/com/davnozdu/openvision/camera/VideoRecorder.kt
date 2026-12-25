@@ -58,6 +58,8 @@ class VideoRecorder(private val context: Context) {
     private var shiftUs: Long? = null
     private var piece: Piece? = null
     private var closed = false
+    /** The videos in the gallery, for the history of the talk. */
+    val files = java.util.concurrent.CopyOnWriteArrayList<Uri>()
     var saved = 0
         private set
     /** Why the recording broke off, if it did. */
@@ -191,6 +193,7 @@ class VideoRecorder(private val context: Context) {
         if (good) {
             context.contentResolver.update(p.uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             saved++
+            files += p.uri
         } else context.contentResolver.delete(p.uri, null, null)
     }
 

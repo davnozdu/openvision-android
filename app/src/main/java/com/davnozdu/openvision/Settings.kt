@@ -74,6 +74,9 @@ class Settings(context: Context) {
     var sound by text("sound", "off")
     fun allows(access: com.davnozdu.openvision.tools.Access) = prefs.getBoolean(access.word, false)
     fun allow(access: com.davnozdu.openvision.tools.Access, on: Boolean) = prefs.edit().putBoolean(access.word, on).apply()
+    /** How many talks the history keeps; 0 keeps none. */
+    var keepTalks by number("keep_talks", 100)
+    var keepPictures by flag("keep_pictures", true)
     var autoUpdate by flag("auto_update", true)
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)

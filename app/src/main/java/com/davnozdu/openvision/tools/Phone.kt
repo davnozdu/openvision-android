@@ -31,14 +31,16 @@ class Phone(private val context: Context, private val settings: Settings) {
 
     /** Every question passes here before the model sees it. */
     fun heard(question: String) {
-        this.question = question
+        // «Позвони маме. — По какому номеру? — По чешскому»: the two belong together.
+        val clarifies = asksToCall(this.question) && !asksToCall(question) && words(question).let { all -> all.size <= 6 && all.none { it in no } }
+        this.question = if (clarifies) this.question + " " + question else question
         agreed = offered?.takeIf { agrees(question) }
         offered = null
         dial = null
     }
 
     /** The call agreed to in this turn, once. */
-    fun takeCall(): String? = dial?.number.also { dial = null }
+    fun takeCall(): Pair<String, String>? = dial?.let { it.number to it.name }.also { dial = null }
 
     suspend fun run(name: String, args: JSONObject): String = withContext(Dispatchers.IO) {
         if (!on) return@withContext "Доступ к звонкам и SMS выключен. Его включают в настройках «Раи», раздел «Доступ к телефону»"
@@ -76,7 +78,11 @@ class Phone(private val context: Context, private val settings: Settings) {
         val said = words(question)
         val fit = said.flatMap { find(stem(it)) }.filter { names(it.name, said) }.distinctBy { it.number }
         val longest = fit.maxOfOrNull { words(it.name).size } ?: return false
-        return fit.filter { words(it.name).size == longest }.map { it.number }.singleOrNull() == number
+        val best = fit.filter { words(it.name).size == longest }
+        val chosen = best.singleOrNull()
+            // One person with several numbers: «мобильный», «рабочий».
+            ?: best.takeIf { all -> all.distinctBy { it.name }.size == 1 }?.filter { e -> words(e.type).any { t -> said.any { same(t, it) } } }?.singleOrNull()
+        return chosen?.number == number
     }
 
     private fun find(text: String): List<Entry> {
@@ -156,7 +162,7 @@ class Phone(private val context: Context, private val settings: Settings) {
         internal fun names(name: String, said: List<String>) = words(name).let { all -> all.isNotEmpty() && all.all { w -> said.any { same(w, it) } } }
 
         private val order = setOf("позвони", "позвоните", "позвонить", "звони", "набери", "наберите", "набрать", "вызови", "соедини")
-        internal fun asksToCall(text: String) = words(text).let { all -> all.size <= 10 && all.any { it in order } && all.none { it in no } }
+        internal fun asksToCall(text: String) = words(text).let { all -> all.size <= 12 && all.any { it in order } && all.none { it in no } }
 
         /** Codes from banks and sites open accounts: they do not leave the phone. */
         internal fun withoutCodes(text: String): String {

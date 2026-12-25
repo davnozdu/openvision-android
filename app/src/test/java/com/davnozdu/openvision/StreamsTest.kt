@@ -35,7 +35,7 @@ class StreamsTest {
     }
 
     @Test fun historySurvivesTheFile() {
-        val all = listOf(Conversation(5, listOf(Line(true, "Что \"это\"?"), Line(false, "Кофейня.\nОткрыта."))), Conversation(1, emptyList()))
+        val all = listOf(Conversation(5, listOf(Line(true, "Что \"это\"?"), Line(false, "Кофейня.\nОткрыта.", listOf("1.jpg", "content://media/2")))), Conversation(1, emptyList()))
         assertEquals(all, History.parse(History.format(all)))
     }
 

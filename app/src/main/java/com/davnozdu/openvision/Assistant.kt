@@ -37,7 +37,8 @@ enum class Stage(val title: String) {
     OFF("Выключен"), LOADING("Запускаюсь…"), WAITING("Жду обращения"), LISTENING("Слушаю"), THINKING("Думаю…"), SPEAKING("Отвечаю")
 }
 
-data class Line(val fromUser: Boolean, val text: String)
+/** [media]: pictures of the talk, by file name in [History.folder], and videos, by their address in the gallery. */
+data class Line(val fromUser: Boolean, val text: String, val media: List<String> = emptyList())
 
 data class AssistantState(
     val stage: Stage = Stage.OFF, val live: String = "", val lines: List<Line> = emptyList(),
@@ -60,6 +61,7 @@ class Assistant(
     private var picture: Photo? = null
     private var asked = false
     private var startedAt = System.currentTimeMillis()
+    private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
@@ -130,13 +132,13 @@ class Assistant(
         val current = recorder ?: return
         current.sound(pcm.copyOf(n), 16_000)
         // Say it at once: the walk goes on, and nothing more is being recorded.
-        if (current.failure != null) scope.launch { if (recorder === current) speak(stopRecording()) }
+        if (current.failure != null) scope.launch { if (recorder === current) run { sayRecorded() } }
     }
 
     fun record(on: Boolean) {
         interrupt()
         run {
-            if (!on) { say(stopRecording()); return@run }
+            if (!on) { sayRecorded(); return@run }
             if (recorder != null) { say("Запись уже идёт."); return@run }
             cameraIdle?.cancel()
             val fresh = VideoRecorder(context)
@@ -168,9 +170,17 @@ class Assistant(
                         return@launch
                     } catch (e: CameraException) { Log.w("Assistant", "recording not resumed", e) }
                 }
-                if (recorder === current) speak(stopRecording())
+                if (recorder === current) run { sayRecorded() }
             }
         }
+    }
+
+    private var filmed = emptyList<String>()
+
+    private suspend fun sayRecorded() {
+        say(stopRecording())
+        attach(filmed, toUser = false)
+        filmed = emptyList()
     }
 
     private suspend fun stopRecording(): String {
@@ -179,6 +189,7 @@ class Assistant(
         camera.stopRecording()
         state.update { it.copy(recording = false, cameraOn = false) }
         val files = withContext(NonCancellable + Dispatchers.IO) { current.finish() }
+        filmed = current.files.map { it.toString() }
         return current.failure ?: if (files > 0) "Видео сохранено в галерею." else "Видео не записалось, очки не прислали картинку."
     }
 
@@ -198,6 +209,7 @@ class Assistant(
         speaker.stop()
         forgetHeard()
         listenOrWait()
+        scope.launch { remember() }
     }
 
     /** «Позови Джемини»: the glasses' microphone must be free before the other one takes it. */
@@ -234,7 +246,7 @@ class Assistant(
             VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
             VoiceCommand.QUIETER -> { volume(false); return }
-            VoiceCommand.NEW_CHAT -> { history.clear(); startedAt = System.currentTimeMillis(); state.update { it.copy(lines = emptyList()) }; speak("Начинаем заново."); return }
+            VoiceCommand.NEW_CHAT -> { startAnew(); speak("Начинаем заново."); return }
             VoiceCommand.CAMERA_ON -> { cameraMode(true); return }
             VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
             VoiceCommand.TRANSLATOR_ON -> { translator(true); return }
@@ -385,17 +397,20 @@ class Assistant(
     /** Only conversations in which the user said something are worth keeping. */
     private suspend fun remember() {
         val lines = state.value.lines
-        if (lines.none { it.fromUser }) return
-        try { History.save(context, Conversation(startedAt, lines)) } catch (e: IOException) { Log.w(TAG, "history not saved", e) }
+        if (settings.keepTalks == 0 || lines.none { it.fromUser || it.media.isNotEmpty() }) return
+        try { History.save(context, Conversation(startedAt, lines), settings.keepTalks) } catch (e: IOException) { Log.w(TAG, "history not saved", e) }
     }
 
     private suspend fun converse(question: String, onText: (String) -> Unit) {
         if (noKey()) return
         tools.phone.heard(question)
+        val talk = startedAt
+        try {
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
         val shown = picture ?: if (state.value.cameraOn) camera.capture() else null
         picture = null
+        if (shown != null) keep(shown, false)
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + turn
@@ -416,19 +431,25 @@ class Assistant(
                         else "Снимок сделан"
                     }
                 } catch (e: IOException) { "Не получилось: ${e.message}" }
-                if (call.name == "call") tools.phone.takeCall()?.let { number ->
+                if (call.name == "call") tools.phone.takeCall()?.let { (number, name) ->
+                    line(false, "Звоню: $name")
                     // The talk ends here: the call needs the glasses for itself.
                     history += LlmClient.message("user", question)
-                    history += LlmClient.message("assistant", "Звонок начат.")
+                    history += LlmClient.message("assistant", "Звоню: $name.")
                     dial(number)
                     return
                 }
                 turn += JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", result)
             }
-            photo?.let { turn += image("Снимок с камеры:", it, detailed) }
+            photo?.let { keep(it, detailed); turn += image("Снимок с камеры:", it, detailed) }
         }
         history += turn
         trimHistory()
+        } catch (e: CancellationException) {
+            // Cut short, but not forgotten: the next question may be about it.
+            if (talk == startedAt) { history += LlmClient.message("user", question); history += LlmClient.message("assistant", "[Ответ прерван пользователем]") }
+            throw e
+        }
     }
 
     private suspend fun image(text: String, photo: Photo, detailed: Boolean = false) = withContext(Dispatchers.Default) { LlmClient.image(text, photo.forModel(detailed)) }
@@ -476,7 +497,38 @@ class Assistant(
         if (!open) microphone(false)
     }
 
-    private fun line(fromUser: Boolean, text: String) = state.update { it.copy(lines = (it.lines + Line(fromUser, text)).takeLast(100)) }
+    private fun line(fromUser: Boolean, text: String) {
+        // After a long silence it is another talk: what «it» was an hour ago only confuses.
+        val now = System.currentTimeMillis()
+        if (now - lastLineAt > TALK_GAP_MS && !state.value.meeting) startAnew()
+        lastLineAt = now
+        state.update { it.copy(lines = (it.lines + Line(fromUser, text)).takeLast(500)) }
+    }
+
+    private fun startAnew() {
+        history.clear()
+        startedAt = System.currentTimeMillis()
+        state.update { it.copy(lines = emptyList()) }
+    }
+
+    /** Puts pictures or videos under the last thing said by the owner or by the assistant. */
+    private fun attach(media: List<String>, toUser: Boolean) {
+        if (media.isEmpty()) return
+        state.update { now ->
+            val i = now.lines.indexOfLast { it.fromUser == toUser }
+            if (i < 0) now else now.copy(lines = now.lines.toMutableList().also { it[i] = it[i].copy(media = it[i].media + media) })
+        }
+    }
+
+    /** The picture as the model saw it. The answer does not wait for it to be written. */
+    private fun keep(photo: Photo, detailed: Boolean) {
+        if (settings.keepTalks == 0 || !settings.keepPictures) return
+        val name = "${System.currentTimeMillis()}.jpg"
+        attach(listOf(name), toUser = true)
+        scope.launch(Dispatchers.IO) {
+            try { History.folder(context).resolve(name).writeBytes(photo.forModel(detailed)) } catch (e: IOException) { Log.w(TAG, "picture not kept", e) }
+        }
+    }
 
     private fun prompt(): String {
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.forLanguageTag("ru")))
@@ -497,7 +549,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
     companion object {
         private const val TAG = "Assistant"
         private const val MAX_STEPS = 6
-        private const val MAX_HISTORY = 24
+        private const val TALK_GAP_MS = 15 * 60_000L
+        private const val MAX_HISTORY = 40
         private const val CAMERA_IDLE_MS = 20_000L
         val state = MutableStateFlow(AssistantState())
     }

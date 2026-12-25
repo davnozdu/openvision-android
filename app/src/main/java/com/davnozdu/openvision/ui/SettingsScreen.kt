@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,6 +61,7 @@ import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.GestureService
+import com.davnozdu.openvision.History
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.SignInService
 import com.davnozdu.openvision.SoundService
@@ -73,7 +75,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -94,6 +96,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.GESTURES -> Gestures(settings)
                 Page.VOICE -> Voice(settings)
                 Page.PHONE -> PhoneAccess(settings)
+                Page.HISTORY -> KeepTalks(settings)
                 Page.SEARCH -> {
                     if (settings.providerId == "chatgpt") Note("Сейчас отвечает ChatGPT по подписке: он ищет в интернете сам, ключ не нужен. Ключ пригодится для других ИИ.")
                     Note("Для новостей, погоды, цен и отзывов нужен ключ Exa (exa.ai) или Tavily (tavily.com). Оба дают бесплатные запросы, какой это ключ, приложение поймёт само. Без ключа помощник находит только справочные факты.")
@@ -119,6 +122,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
         Divider()
         Item(Icons.Note, "Доступ к телефону", Access.entries.count(settings::allows).let { if (it == 0) "Выключен" else "$it из ${Access.entries.size}" }) { open(Page.PHONE) }
+        Divider()
+        Item(Icons.History, "История разговоров", if (settings.keepTalks == 0) "Не хранится" else "Последние ${settings.keepTalks}") { open(Page.HISTORY) }
         Divider()
         Item(Icons.Person, "О вас", if (settings.about.isBlank()) "" else "Заполнено") { open(Page.ABOUT_ME) }
     }
@@ -281,6 +286,29 @@ private fun Gestures(settings: Settings) {
     choice("Два касания дужки", settings.twoTaps) { settings.twoTaps = it }
     choice("Фраза «Hey Meta»", settings.heyMeta, "Meta AI, как обычно") { settings.heyMeta = it }
     Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Рае» показываться поверх других приложений.")
+}
+
+@Composable
+private fun KeepTalks(settings: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var keep by remember { mutableIntStateOf(settings.keepTalks) }
+    var wanted by remember { mutableStateOf<Int?>(null) }
+    val stored by History.items.collectAsState()
+    LaunchedEffect(Unit) { History.load(context) }
+    fun set(n: Int) { keep = n; settings.keepTalks = n; wanted = null; scope.launch { History.trim(context, n) } }
+    Title("Сколько разговоров хранить")
+    Card {
+        for (n in listOf(100, 20, 50, 300, 1000, 0).sorted()) Row(Modifier.fillMaxWidth().selectable(n == keep, role = Role.RadioButton) { if ((stored?.size ?: 0) > n) wanted = n else set(n) }.padding(16.dp, 14.dp),
+            Arrangement.SpaceBetween) { Text(if (n == 0) "Не хранить" else "Последние $n"); if (n == keep) Icon(Icons.Check, null) }
+    }
+    wanted?.let { n ->
+        Note("Сейчас хранится ${stored?.size ?: 0}. Более старые разговоры и снимки из них удалятся насовсем.")
+        Button({ set(n) }, Modifier.fillMaxWidth()) { Text(if (n == 0) "Удалить всю историю" else "Оставить последние $n") }
+    }
+    Card { Toggle("Хранить снимки, которые видела «Рая»", settings.keepPictures) { settings.keepPictures = it } }
+    Note("История и снимки лежат только на этом телефоне и удаляются вместе с приложением. Видео остаются в галерее, даже если удалить разговор.")
+    Note("Новый разговор начинается после пятнадцати минут тишины или по команде «новый разговор».")
 }
 
 @Composable
