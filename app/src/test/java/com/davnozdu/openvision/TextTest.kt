@@ -12,7 +12,7 @@ import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.AppName
 import com.davnozdu.openvision.text.Facts
-import com.davnozdu.openvision.text.Order
+import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
@@ -310,11 +310,25 @@ class TextTest {
         assertEquals(8, Facts.days("Что у меня в пятницу"))
     }
 
-    @Test fun orderIsKnownByItsFirstWord() {
-        assertEquals("сделай фото", Order.of("Команда, сделай фото"))
-        assertEquals("Включи фонарик.", Order.of("Рая, команда. Включи фонарик."))
-        assertEquals("", Order.of("Команда…"))
-        for (t in listOf("Сделай фото", "Командир корабля", "Какая команда победила?")) assertNull(t, Order.of(t))
+    @Test fun keywordsSayWhatIsWanted() {
+        fun known(k: Keyword, rest: String, text: String) = assertEquals(text, Keyword.Found(k, rest), Keyword.of(text))
+        known(Keyword.ORDER, "сделай фото", "Команда, сделай фото")
+        known(Keyword.ORDER, "Включи фонарик.", "Рая, команду. Включи фонарик.")
+        known(Keyword.ORDER, "", "Команда…")
+        known(Keyword.QUESTION, "почему небо синее?", "Вопрос: почему небо синее?")
+        known(Keyword.QUESTION, "какая высота у Эвереста", "Хочу спросить, какая высота у Эвереста")
+        known(Keyword.QUESTION, "что приготовить?", "Рая, у меня есть вопрос. что приготовить?")
+        known(Keyword.QUESTION, "", "Вопрос.")
+        known(Keyword.LOOK, "что это за цветок?", "Взгляни, что это за цветок?")
+        known(Keyword.NOTE, "купить хлеб", "Заметка: купить хлеб")
+        for (t in listOf("Сделай фото", "Командир корабля", "Какая команда победила?", "Вопросы на завтра", "Хочу спать", "Какой вопрос он задал", "Заметки про хлеб")) assertNull(t, Keyword.of(t))
+        try {
+            Keyword.QUESTION.set("узнай, скажи мне, ")
+            known(Keyword.QUESTION, "который час в Токио", "Скажи мне, который час в Токио")
+            assertNull(Keyword.of("Вопрос, почему"))
+            Keyword.QUESTION.set(" , ")
+            known(Keyword.QUESTION, "почему", "Вопрос, почему")
+        } finally { Keyword.QUESTION.set(Keyword.QUESTION.usual) }
     }
 
     @Test fun answerToIsItRight() {

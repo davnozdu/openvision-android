@@ -8,6 +8,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.WakePhrase
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -52,6 +53,10 @@ class Settings(context: Context) {
     private fun secret(name: String) = prefs.getString(name, null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
     private fun keep(name: String, v: String) = prefs.edit().putString(name, if (v.isBlank()) null else Secret.seal(v.trim())).apply()
 
+    /** The first words by which she knows what is wanted, through commas, see [Keyword]. */
+    fun keywords(of: Keyword) = prefs.getString("words_${of.name}", null)?.ifBlank { null } ?: of.usual
+    fun keywords(of: Keyword, words: String) { prefs.edit().putString("words_${of.name}", words).apply(); of.set(words) }
+    fun applyKeywords() = Keyword.entries.forEach { it.set(keywords(it)) }
     var wakePhrases by text("wake", WakePhrase.DEFAULT)
     var wakeRequired by flag("wake_required", true)
     /** Off: the microphone opens only at a tap. On: it is always open for the wake phrase, at the cost of both batteries. */

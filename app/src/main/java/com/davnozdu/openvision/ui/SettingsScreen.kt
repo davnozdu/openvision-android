@@ -69,6 +69,7 @@ import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.Updates
 import com.davnozdu.openvision.llm.ChatGptPlan
 import com.davnozdu.openvision.llm.CommandModel
+import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.ModelAnswer
@@ -373,6 +374,10 @@ private fun QuickCommands(settings: Settings) {
         }
     }
     Note("Просьбу разбирают по очереди. Сначала телефон узнаёт знакомые слова, сразу и без модели. Если не узнал, смотрит маленькая модель на телефоне. Всё остальное уходит в большой ИИ.")
+    Title("Ключевые слова")
+    for (k in Keyword.entries) Field(k.title, settings.keywords(k), lines = if (k == Keyword.QUESTION) 3 else 1) { settings.keywords(k, it) }
+    Note("Через запятую, сколько нужно. Начните фразу с такого слова, и «Рая» поймёт, чего вы хотите: «Вопрос, почему небо синее?», «Команда, включи фонарик». После вопроса она слушает дальше; закончить можно словом «стоп», касанием или молчанием. Пустое поле вернёт обычные слова.")
+    Title("Модель")
     if (size > 0) {
         Card { Toggle("Маленькая модель", settings.ownModel) { settings.ownModel = it } }
         Note("Размер: ${size / 1_000_000} МБ. Работает без интернета.")

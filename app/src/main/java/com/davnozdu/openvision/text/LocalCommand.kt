@@ -66,7 +66,9 @@ sealed interface LocalCommand {
 
         /** How long to wait for more words after these. A plain command has nothing to add to it; after «сделай фото» often comes «и скажи, что там». */
         fun graceMs(said: String): Int {
-            val text = Order.of(said) ?: said
+            val key = Keyword.of(said)
+            if (key?.word == Keyword.QUESTION || key?.word == Keyword.NOTE) return 700
+            val text = key?.rest ?: said
             if (VoiceCommand.of(text) != null) return 0
             return when (of(text)) {
                 Time, Date, Battery, Place, MissedCalls, NewMessages, is Torch, is Media -> 0
