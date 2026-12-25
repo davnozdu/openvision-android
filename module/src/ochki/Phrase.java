@@ -128,9 +128,10 @@ final class Phrase {
         void go() {
             for (Object o; (o = queue.poll()) != null; ) {
                 for (Class<?> w : wanted) if (w.isInstance(o)) found.add(o);
-                if (o instanceof Reference) { add(((Reference<?>) o).get()); continue; }
+                // Some of the system's own references refuse to say what they hold.
+                if (o instanceof Reference) { try { add(((Reference<?>) o).get()); } catch (RuntimeException ignored) { } continue; }
                 if (o instanceof Object[]) { for (Object e : (Object[]) o) add(e); continue; }
-                for (Field f : of(o.getClass())) try { add(f.get(o)); } catch (IllegalAccessException ignored) { }
+                for (Field f : of(o.getClass())) try { add(f.get(o)); } catch (IllegalAccessException | RuntimeException ignored) { }
             }
         }
 
