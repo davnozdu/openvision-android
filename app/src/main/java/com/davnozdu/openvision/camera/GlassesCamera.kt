@@ -137,29 +137,14 @@ class GlassesCamera(
         return best ?: capture()
     }
 
-    /** The Wi-Fi link kept up while no video holds it: raising it takes three of the five seconds that the camera needs. */
-    private var link: WifiLink? = null
     /** The next video starts over Bluetooth, whatever is allowed. */
     private var quick = false
 
-    /** Before the camera is needed: the session and the Wi-Fi link, but no camera yet. Not for long, the link costs battery. */
-    suspend fun warm() = lock.withLock {
-        checkAccess()
-        val current = connect()
-        if (link == null) link = WifiLink.open(current)
-    }
-
-    /** The video is over, but may be wanted again in a moment. */
-    suspend fun rest() = lock.withLock {
-        val current = session ?: return@withLock
-        if (link == null && large) link = WifiLink.open(current)
-        dropCamera()
-    }
-
-    /** The first picture as soon as possible: over Wi-Fi if it is up, else over Bluetooth. true: [sharpen] is worth calling. */
+    /** The first picture as soon as possible, over Bluetooth: raising Wi-Fi takes three of the five seconds. true: [sharpen] is worth calling. */
     suspend fun openQuickly(onStream: (Stream) -> Unit): Boolean = lock.withLock {
-        quick = link == null && wifi
-        try { ensureStreaming(onStream); quick } finally { quick = false; if (camera != null) { link?.close(); link = null } }
+        quick = true
+        try { ensureStreaming(onStream) } finally { quick = false }
+        wifi
     }
 
     /** Raises Wi-Fi while the Bluetooth video runs, then starts the video anew over it; the picture stands still for a moment. */
@@ -362,7 +347,6 @@ class GlassesCamera(
     override fun close() {
         watch?.cancel(); watch = null
         inputs?.cancel(); inputs = null
-        link?.close(); link = null
         camera?.stop(); camera = null
         session?.stop(); session = null
     }

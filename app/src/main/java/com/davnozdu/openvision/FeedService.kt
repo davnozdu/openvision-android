@@ -57,9 +57,6 @@ class FeedService : LifecycleService() {
     private var taking: Job? = null
     private var sending: Job? = null
     private var out: DataOutputStream? = null
-    private var warming: Job? = null
-    /** Lets the glasses go when nobody opens the camera any more. */
-    private var cooling: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -78,44 +75,22 @@ class FeedService : LifecycleService() {
         try {
             ServiceCompat.startForeground(this, 2, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
-        if (intent?.action == WARM) {
-            if (job?.isActive != true && warming?.isActive != true) {
-                warming = lifecycleScope.launch {
-                    if (!worn()) { end(); stopSelf(); return@launch }
-                    try { glasses().warm() } catch (e: CameraException) { Log.w(TAG, "not warm", e) }
-                }
-                cool(WARM_MS)
-            }
-            return START_NOT_STICKY
-        }
         val token = intent?.getStringExtra("token")
         if (token?.length != 32) { stopSelf(); return START_NOT_STICKY }
-        cooling?.cancel()
-        quit()
+        end()
         job = lifecycleScope.launch {
             try { serve(token) } catch (e: IOException) { Log.i(TAG, "ended: ${e.message}") }
-            quit(false)
-            show()
-            val again = camera
-            if (again == null) { end(); stopSelf(); return@launch }
-            cool(REST_MS)
-            try { again.rest() } catch (e: CameraException) { Log.w(TAG, "no rest", e) }
+            end()
+            stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
     private fun note() = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setOngoing(true)
-        .setContentTitle(if (job == null) "Камера очков наготове" else if (still) "ИИ смотрит чёткий снимок" else if (zoom == 1) "Камера очков подключена к ИИ" else "ИИ видит крупный план")
+        .setContentTitle(if (still) "ИИ смотрит чёткий снимок" else if (zoom == 1) "Камера очков подключена к ИИ" else "ИИ видит крупный план")
         .addAction(0, if (still) "Вернуть видео" else "Чёткий снимок", PendingIntent.getService(this, 4, Intent(this, FeedService::class.java).setAction(PHOTO), PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, if (zoom == 1) "Крупнее, для текста" else "Весь кадр", PendingIntent.getService(this, 3, Intent(this, FeedService::class.java).setAction(ZOOM), PendingIntent.FLAG_IMMUTABLE))
         .build()
-
-    private fun glasses() = camera ?: GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true, closer = Settings(this).photoCloser, onInput = ::pressed).also { camera = it }
-
-    private fun cool(after: Long) {
-        cooling?.cancel()
-        cooling = lifecycleScope.launch { delay(after); cooling = null; end(); stopSelf() }
-    }
 
     private fun show() = getSystemService(NotificationManager::class.java).notify(2, note())
 
@@ -166,7 +141,7 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        val glasses = glasses()
+        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true, closer = Settings(this).photoCloser, onInput = ::pressed).also { camera = it }
         var better: Job? = null
         out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         try {
@@ -249,29 +224,18 @@ class FeedService : LifecycleService() {
     }
 
     private fun end() {
-        warming?.cancel(); warming = null
-        quit()
-        camera?.close(); camera = null
-    }
-
-    /** Ends the talk with the app; the glasses stay at hand. */
-    private fun quit(stop: Boolean = true) {
-        if (stop) job?.cancel()
-        job = null
+        job?.cancel(); job = null
         taking?.cancel(); taking = null
         sending?.cancel(); sending = null
-        out = null; still = false
+        camera?.close(); camera = null
         server?.runCatching { close() }; server = null
+        out = null
     }
 
-    override fun onDestroy() { cooling?.cancel(); end(); super.onDestroy() }
+    override fun onDestroy() { end(); super.onDestroy() }
 
-    companion object {
-        /** Before an assistant is opened: its camera then starts in two seconds instead of five. */
-        fun warm(context: android.content.Context) {
-            try { androidx.core.content.ContextCompat.startForegroundService(context, Intent(context, FeedService::class.java).setAction(WARM)) } catch (e: RuntimeException) { Log.w(TAG, "not now", e) }
-        }
-        private const val TAG = "FeedService"; const val ZOOM = "zoom"; const val PHOTO = "photo"; const val WARM = "warm"; const val WARM_MS = 30_000L; const val REST_MS = 20_000L
+    private companion object {
+        const val TAG = "FeedService"; const val ZOOM = "zoom"; const val PHOTO = "photo"
         const val STILL_MS = 30_000L
         const val SETTINGS = 1; const val STILL = 2; const val VIDEO = 4
         const val PORT = 38917
