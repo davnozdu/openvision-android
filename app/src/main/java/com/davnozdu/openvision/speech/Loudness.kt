@@ -26,7 +26,7 @@ class Loudness {
         if (pcm.isEmpty()) return pcm
         val now = level(pcm, pcm.size)
         if (now < -60) return pcm
-        val gain = 10f.pow((TARGET + extra - now).coerceIn(-12f, 18f) / 20)
+        val gain = 10f.pow((TARGET + extra - now).coerceIn(-18f, 18f) / 20)
         return ShortArray(pcm.size) { i -> (limit(pcm[i] / 32768f * gain) * 32767).toInt().toShort() }
     }
 
