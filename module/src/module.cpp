@@ -38,7 +38,9 @@ static const char* const PREFS = "/data/user/0/com.davnozdu.openvision/shared_pr
 
 // Apps that may be offered the glasses at all; which of them really are is chosen in «Очки».
 static bool known(const std::string& app) {
-    return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox" || app == META;
+    return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox" || app == META
+        // Video calls.
+        || app == "org.telegram.messenger" || app == "com.whatsapp" || app == "com.whatsapp.w4b" || app == "com.google.android.apps.tachyon" || app == "com.instagram.android";
 }
 
 class OchkiCamera : public zygisk::ModuleBase {

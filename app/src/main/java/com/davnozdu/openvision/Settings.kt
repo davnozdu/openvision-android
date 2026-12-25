@@ -73,7 +73,9 @@ class Settings(context: Context) {
     }
 
     companion object {
-        val CAMERA_APPS = listOf("ChatGPT" to listOf("com.openai.chatgpt"), "Gemini" to listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox"))
+        val CAMERA_APPS = listOf("ChatGPT" to listOf("com.openai.chatgpt"), "Gemini" to listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox"),
+            // Video calls: off until they are chosen.
+            "Telegram" to listOf("org.telegram.messenger"), "WhatsApp" to listOf("com.whatsapp", "com.whatsapp.w4b"), "Google Meet" to listOf("com.google.android.apps.tachyon"), "Instagram" to listOf("com.instagram.android"))
         val PROVIDERS = listOf(
             Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
             Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),
