@@ -1,0 +1,88 @@
+package com.davnozdu.openvision.text
+
+/** Simple requests that the phone fulfils by itself: at once, without the network and without a model. Only a phrase that is
+ * understood whole counts; anything else goes on to the AI, which costs a second but not a mistake. */
+sealed interface LocalCommand {
+    data object Photo : LocalCommand
+    data object Time : LocalCommand
+    data object Date : LocalCommand
+    data object Battery : LocalCommand
+    data object Place : LocalCommand
+    data object MissedCalls : LocalCommand
+    data object NewMessages : LocalCommand
+    /** Days from today. */
+    data class Calendar(val day: Int) : LocalCommand
+    data class Remind(val minutes: Int, val text: String) : LocalCommand
+    /** Whom, is found out from the contacts. */
+    data object Call : LocalCommand
+
+    companion object {
+        private val filler = setOf("рая", "ну", "пожалуйста", "окей", "слушай", "скажи", "подскажи", "мне", "давай", "а", "сейчас", "быстро")
+        private val small = listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
+            "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать")
+        private val tens = mapOf("двадцать" to 20, "тридцать" to 30, "сорок" to 40, "пятьдесят" to 50, "шестьдесят" to 60)
+        private const val SPAN = "(полчаса|полтора часа|(?:[а-я0-9]+ ){0,2}(?:минут[уы]?|час(?:а|ов)?))"
+        private val timer = Regex("^(?:(?:поставь|заведи|включи|запусти|установи) )?таймер (?:на )?$SPAN$|^засеки $SPAN$")
+        private val remind = Regex("^напомни через $SPAN (.+)$")
+
+        fun of(utterance: String): LocalCommand? {
+            val text = Regex("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
+            return when {
+                Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$").matches(text) -> Photo
+                Regex("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
+                Regex("^(какое|какая) (сегодня )?(число|дата|день)( сегодня)?$|^какой (сегодня )?день( недели)?( сегодня)?$").matches(text) -> Date
+                Regex("^(какой |сколько )?(заряд|зарядки|зарядка|батареи|батарея)( у)?( телефона| на телефоне| батареи| осталось)*$").matches(text) -> Battery
+                Regex("^где я( нахожусь)?$|^(какой|назови) (это |мой )?адрес$|^на какой я улице$").matches(text) -> Place
+                Regex("^(кто( мне)? звонил|(есть |какие |прочитай |покажи )?пропущенные( звонки| вызовы)?)$").matches(text) -> MissedCalls
+                Regex("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
+                Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$").matches(text) ->
+                    Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
+                Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call
+                else -> {
+                    timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }
+                    remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } }
+                }
+            }
+        }
+
+        /** The command by its name in commands.txt. */
+        fun alike(label: String?): LocalCommand? = when (label) {
+            "PHOTO" -> Photo; "TIME" -> Time; "DATE" -> Date; "BATTERY" -> Battery; "PLACE" -> Place
+            "MISSED" -> MissedCalls; "SMS" -> NewMessages; "TODAY" -> Calendar(0); "TOMORROW" -> Calendar(1)
+            else -> null
+        }
+
+        internal fun minutes(span: String): Int? {
+            if (span == "полчаса") return 30
+            if (span == "полтора часа") return 90
+            val words = span.split(' ')
+            val number = words.dropLast(1)
+            val n = when {
+                number.isEmpty() -> 1
+                number.size == 1 -> number[0].toIntOrNull() ?: tens[number[0]] ?: unit(number[0]) ?: return null
+                else -> (tens[number[0]] ?: return null) + (unit(number[1])?.takeIf { it in 1..9 } ?: return null)
+            }
+            return (if (words.last().startsWith("час")) n * 60 else n).takeIf { it in 1..24 * 60 }
+        }
+
+        private fun unit(word: String) = small.indexOf(when (word) { "одну" -> "один"; "две" -> "два"; else -> word }).takeIf { it > 0 }
+    }
+}
+
+/** Short answers that need no model. */
+object Aloud {
+    private val days = listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+    private val months = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
+    private val dates = listOf("первое", "второе", "третье", "четвёртое", "пятое", "шестое", "седьмое", "восьмое", "девятое", "десятое", "одиннадцатое", "двенадцатое",
+        "тринадцатое", "четырнадцатое", "пятнадцатое", "шестнадцатое", "семнадцатое", "восемнадцатое", "девятнадцатое", "двадцатое").let { first ->
+        first + first.take(9).map { "двадцать $it" } + listOf("тридцатое", "тридцать первое") }
+
+    fun date(d: java.time.LocalDate) = "${days[d.dayOfWeek.value - 1]}, ${dates[d.dayOfMonth - 1]} ${months[d.monthValue - 1]}"
+
+    fun count(n: Int, one: String, few: String, many: String) = "$n " + when {
+        n % 100 in 11..14 -> many
+        n % 10 == 1 -> one
+        n % 10 in 2..4 -> few
+        else -> many
+    }
+}

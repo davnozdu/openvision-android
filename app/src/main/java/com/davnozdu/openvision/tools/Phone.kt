@@ -73,16 +73,58 @@ class Phone(private val context: Context, private val settings: Settings) {
     }
 
     /** «Позвони маме» is consent enough when it can mean only one number: «Мама» and not «Мама Чехия», which would have been said in full. */
-    private fun namedOutright(number: String): Boolean {
-        if (!asksToCall(question)) return false
+    private fun namedOutright(number: String) = outright(question)?.number == number
+
+    private fun outright(question: String): Entry? {
+        if (!asksToCall(question)) return null
         val said = words(question)
         val fit = said.flatMap { find(stem(it)) }.filter { names(it.name, said) }.distinctBy { it.number }
-        val longest = fit.maxOfOrNull { words(it.name).size } ?: return false
+        val longest = fit.maxOfOrNull { words(it.name).size } ?: return null
         val best = fit.filter { words(it.name).size == longest }
-        val chosen = best.singleOrNull()
+        return best.singleOrNull()
             // One person with several numbers: «мобильный», «рабочий».
             ?: best.takeIf { all -> all.distinctBy { it.name }.size == 1 }?.filter { e -> words(e.type).any { t -> said.any { same(t, it) } } }?.singleOrNull()
-        return chosen?.number == number
+    }
+
+    /** Number and name, when the phone can tell by itself who is meant. Every word must have its place: «позвони маме, если…» is not simple. */
+    suspend fun whom(question: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (!on) return@withContext null
+        val entry = outright(question) ?: return@withContext null
+        val known = words(entry.name) + words(entry.type)
+        val rest = words(question).filter { w -> w !in order && w !in polite && known.none { same(it, w) } }
+        if (rest.isEmpty()) entry.number to entry.name else null
+    }
+
+    suspend fun missedAloud(): String = withContext(Dispatchers.IO) {
+        val out = mutableListOf<String>()
+        val order = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${Calls.DATE} DESC")
+            putInt(ContentResolver.QUERY_ARG_LIMIT, 5)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${Calls.TYPE} = ${Calls.MISSED_TYPE}")
+        }
+        context.contentResolver.query(Calls.CONTENT_URI, arrayOf(Calls.NUMBER, Calls.CACHED_NAME, Calls.DATE), order, null)?.use {
+            while (it.moveToNext() && out.size < 5)
+                out += "${it.getString(1).orEmpty().ifEmpty { it.getString(0).orEmpty().ifEmpty { "номер скрыт" } }}, ${Device.whenAloud(it.getLong(2))}"
+        }
+        if (out.isEmpty()) "Пропущенных звонков нет." else "Последние пропущенные: ${out.joinToString("; ")}."
+    }
+
+    /** Read on the phone, so nothing of it goes to the AI. */
+    suspend fun newMessagesAloud(): String = withContext(Dispatchers.IO) {
+        val out = mutableListOf<String>()
+        val order = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${Sms.DATE} DESC")
+            putInt(ContentResolver.QUERY_ARG_LIMIT, 3)
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${Sms.READ} = 0")
+        }
+        context.contentResolver.query(Sms.Inbox.CONTENT_URI, arrayOf(Sms.ADDRESS, Sms.DATE, Sms.BODY), order, null)?.use {
+            while (it.moveToNext() && out.size < 3) {
+                val address = it.getString(0).orEmpty()
+                val sender = if (address.any(Char::isLetter)) address else nameOf(address) ?: address
+                out += "От $sender, ${Device.whenAloud(it.getLong(1))}: ${it.getString(2).orEmpty().take(400)}"
+            }
+        }
+        out.joinToString("\n").ifEmpty { "Новых SMS нет." }
     }
 
     private fun find(text: String): List<Entry> {
@@ -162,6 +204,7 @@ class Phone(private val context: Context, private val settings: Settings) {
         internal fun names(name: String, said: List<String>) = words(name).let { all -> all.isNotEmpty() && all.all { w -> said.any { same(w, it) } } }
 
         private val order = setOf("позвони", "позвоните", "позвонить", "звони", "набери", "наберите", "набрать", "вызови", "соедини")
+        private val polite = setOf("рая", "пожалуйста", "мне", "ну", "давай", "окей", "на", "по", "номер", "сейчас")
         internal fun asksToCall(text: String) = words(text).let { all -> all.size <= 12 && all.any { it in order } && all.none { it in no } }
 
         /** Codes from banks and sites open accounts: they do not leave the phone. */

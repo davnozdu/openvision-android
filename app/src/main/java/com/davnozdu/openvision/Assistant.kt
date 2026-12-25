@@ -15,6 +15,11 @@ import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
+import com.davnozdu.openvision.text.Aloud
+import com.davnozdu.openvision.text.LocalCommand
+import com.davnozdu.openvision.text.Matcher
+import com.davnozdu.openvision.tools.Access
+import com.davnozdu.openvision.tools.Reminders
 import com.davnozdu.openvision.tools.Tools
 import java.io.IOException
 import java.time.LocalDateTime
@@ -52,6 +57,7 @@ class Assistant(
     private val listenToAll: (Boolean) -> Unit, private val microphone: (Boolean) -> Unit,
 ) {
     private val tools = Tools(context, settings)
+    private val matcher by lazy { Matcher(context.assets.open("commands.txt").bufferedReader().use { it.readText() }) }
     private var meeting: Note? = null
     private val wake = WakePhrase(settings.wakePhrases)
     private val history = mutableListOf<JSONObject>()
@@ -242,7 +248,10 @@ class Assistant(
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
             null -> Unit
         }
-        when (VoiceCommand.of(text)) {
+        // First by exact wording, then by likeness; what neither understands is for the AI.
+        val alike = if (VoiceCommand.of(text) == null && LocalCommand.of(text) == null) matcher.find(text) else null
+        if (alike != null) Log.i(TAG, "alike: $alike")
+        when (VoiceCommand.of(text) ?: VoiceCommand.alike(alike)) {
             VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
             VoiceCommand.QUIETER -> { volume(false); return }
@@ -258,7 +267,9 @@ class Assistant(
             null -> Unit
         }
         line(true, text)
+        val local = (LocalCommand.of(text) ?: LocalCommand.alike(alike))?.takeIf { possible(it) }
         run {
+            if (local != null && fulfil(local, text)) { Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
             converse(text) { delta ->
@@ -269,6 +280,46 @@ class Assistant(
             }
             splitter.finish().forEach { speaker.say(SpeechText.prepare(it)) }
         }
+    }
+
+    /** What needs an access that the owner has not given goes to the AI, which explains how to give it. */
+    private fun possible(command: LocalCommand) = when (command) {
+        LocalCommand.Call, LocalCommand.MissedCalls, LocalCommand.NewMessages -> tools.phone.on
+        is LocalCommand.Calendar -> Access.CALENDAR.on(context, settings)
+        LocalCommand.Place -> Access.PLACE.on(context, settings)
+        else -> true
+    }
+
+    /** False when the phone cannot do it alone after all, and the question goes to the AI. */
+    private suspend fun fulfil(command: LocalCommand, text: String): Boolean {
+        when (command) {
+            LocalCommand.Photo -> {
+                val photo = camera.captureBest()
+                closeCameraLater()
+                withContext(Dispatchers.IO) { photo.save(context) }
+                keep(photo, false)
+                say("Готово, снимок в галерее.")
+            }
+            LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
+            LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
+            LocalCommand.Battery -> say(tools.device.batteryAloud())
+            LocalCommand.Place -> say(tools.device.placeAloud())
+            LocalCommand.MissedCalls -> say(tools.phone.missedAloud())
+            LocalCommand.NewMessages -> say(tools.phone.newMessagesAloud())
+            is LocalCommand.Calendar -> say(tools.device.calendarAloud(command.day))
+            is LocalCommand.Remind -> {
+                Reminders.add(context, System.currentTimeMillis() + command.minutes * 60_000L, command.text)
+                say("Хорошо, через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".")
+            }
+            LocalCommand.Call -> {
+                val (number, name) = tools.phone.whom(text) ?: return false
+                line(false, "Звоню: $name")
+                history += LlmClient.message("user", text)
+                history += LlmClient.message("assistant", "Звоню: $name.")
+                dial(number)
+            }
+        }
+        return true
     }
 
     /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */

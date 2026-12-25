@@ -3,10 +3,14 @@ package com.davnozdu.openvision
 import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
+import com.davnozdu.openvision.text.Aloud
+import com.davnozdu.openvision.text.LocalCommand
+import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextTest {
@@ -58,6 +62,48 @@ class TextTest {
         assertEquals(VoiceCommand.QUIETER, VoiceCommand.of("Потише."))
         assertEquals(VoiceCommand.STOP, VoiceCommand.of("Тихо!"))
         assertNull(VoiceCommand.of("Кто поёт громче всех?"))
+    }
+
+    @Test fun simpleRequestsStayOnThePhone() {
+        assertEquals(VoiceCommand.RECORD, VoiceCommand.of("Рая, сделай видео."))
+        assertEquals(VoiceCommand.CAMERA_ON, VoiceCommand.of("Запусти камеру"))
+        for (t in listOf("Сделай фото", "Рая, сделай, пожалуйста, фотографию.", "Сфотографируй", "Сфотографируй на память")) assertEquals(t, LocalCommand.Photo, LocalCommand.of(t))
+        for (t in listOf("Сколько времени?", "Который сейчас час?", "Скажи, сколько сейчас времени")) assertEquals(t, LocalCommand.Time, LocalCommand.of(t))
+        assertEquals(LocalCommand.Date, LocalCommand.of("Какой сегодня день недели?"))
+        assertEquals(LocalCommand.Date, LocalCommand.of("Какое сегодня число?"))
+        assertEquals(LocalCommand.Battery, LocalCommand.of("Какой заряд телефона?"))
+        assertEquals(LocalCommand.Place, LocalCommand.of("Где я нахожусь?"))
+        assertEquals(LocalCommand.MissedCalls, LocalCommand.of("Кто мне звонил?"))
+        assertEquals(LocalCommand.NewMessages, LocalCommand.of("Прочитай новые СМС"))
+        assertEquals(LocalCommand.Calendar(1), LocalCommand.of("Что у меня завтра в календаре?"))
+        assertEquals(LocalCommand.Calendar(2), LocalCommand.of("Планы на послезавтра"))
+        assertEquals(LocalCommand.Call, LocalCommand.of("Позвони маме"))
+        assertEquals(LocalCommand.Remind(5, "Время вышло"), LocalCommand.of("Поставь таймер на пять минут"))
+        assertEquals(LocalCommand.Remind(25, "Время вышло"), LocalCommand.of("Засеки двадцать пять минут"))
+        assertEquals(LocalCommand.Remind(120, "Время вышло"), LocalCommand.of("Таймер на 2 часа"))
+        assertEquals(LocalCommand.Remind(30, "выключить суп"), LocalCommand.of("Напомни мне через полчаса выключить суп"))
+        assertEquals("пятница, двадцать пятое декабря", Aloud.date(java.time.LocalDate.of(2026, 12, 25)))
+        assertEquals("21 минуту", Aloud.count(21, "минуту", "минуты", "минут"))
+        assertEquals("12 минут", Aloud.count(12, "минуту", "минуты", "минут"))
+    }
+
+    @Test fun otherQuestionsGoToTheModel() {
+        for (t in listOf("Сколько времени лететь до Праги?", "Сделай фото и скажи, что на нём", "Кто звонил Гагарину?", "Который час в Токио?", "Какая завтра погода?",
+            "Что такое календарь?", "Напомни, кто написал Войну и мир", "Время собирать камни", "Поставь таймер на много минут")) assertNull(t, LocalCommand.of(t))
+    }
+
+    /** Phrases that are not among the examples: a command may be missed, but never mistaken. */
+    @Test fun matcherWouldRatherSayNothing() {
+        val matcher = Matcher(java.io.File("src/main/assets/commands.txt").readText())
+        val phrases = java.io.File("src/test/resources/commands.txt").readLines().flatMap { l -> l.split('|').let { all -> all.drop(1).map { it to all[0] } } }
+        var missed = 0
+        for ((phrase, label) in phrases) {
+            val found = matcher.find(phrase)
+            if (found == null) { if (label != "OTHER") missed++ } else assertEquals(phrase, label, found)
+        }
+        assertTrue("missed $missed", missed <= 12)
+        for (l in java.io.File("src/main/assets/commands.txt").readLines()) l.substringBefore('|').let {
+            assertTrue(it, it == "OTHER" || VoiceCommand.alike(it) != null || LocalCommand.alike(it) != null) }
     }
 
     @Test fun sentencesComeAsSoonAsTheyEnd() {

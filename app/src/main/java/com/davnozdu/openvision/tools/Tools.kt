@@ -14,7 +14,7 @@ import java.time.format.DateTimeFormatter
 /** What the model can do besides looking. Every call answers with words for the model. */
 class Tools(private val context: Context, private val settings: Settings) {
     val phone = Phone(context, settings)
-    private val device = Device(context, settings)
+    val device = Device(context, settings)
     /** The model is not told about what its owner has not allowed. */
     fun list(): JSONArray {
         val all = JSONArray(LIST.toString())
