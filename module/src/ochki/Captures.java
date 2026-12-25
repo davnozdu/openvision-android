@@ -24,6 +24,8 @@ final class Captures {
     private static final String GLASSES = "SupernovaDeviceMediaSource:";
     /** One more picture may follow; Wi-Fi is raised once for all of them. */
     private static final long QUIET_MS = 5000;
+    /** The app does not always tell that a hindrance is over; its import checks for itself anyway. */
+    private static final long BUSY_MS = 60_000;
     private final BooleanSupplier wanted;
     private final LinkedBlockingQueue<String> lines = new LinkedBlockingQueue<>(1000);
     private final List<WeakReference<Object>> importers = new ArrayList<>();
@@ -57,9 +59,14 @@ final class Captures {
     private void work() {
         boolean fresh = false, capturing = false, streaming = false;
         while (true) try {
-            String line = fresh && !capturing && !streaming ? lines.poll(QUIET_MS, TimeUnit.MILLISECONDS) : lines.take();
-            if (line == null) { fresh = false; if (wanted.getAsBoolean()) fetch(); }
-            else if (line.startsWith("MediaCaptureType:")) { fresh = true; Log.i(TAG, "taken: " + line); }
+            String line = fresh ? lines.poll(capturing || streaming ? BUSY_MS : QUIET_MS, TimeUnit.MILLISECONDS) : lines.take();
+            if (line == null) { fresh = capturing = streaming = false; if (wanted.getAsBoolean()) fetch(); }
+            else if (line.startsWith("MediaCaptureType:")) {
+                // What was said about streaming before, at the start of the app for one, may be long out of date.
+                if (!fresh) streaming = false;
+                fresh = true;
+                Log.i(TAG, "taken: " + line);
+            }
             else if (line.startsWith("Capture In Progress Condition Failed")) capturing = true;
             else if (line.startsWith("Capture In Progress Condition Passed")) capturing = false;
             // While the camera is sent to the phone live, the link is busy: the pictures come right after.
