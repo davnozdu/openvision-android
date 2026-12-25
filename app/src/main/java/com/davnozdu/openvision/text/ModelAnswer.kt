@@ -40,6 +40,9 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
             is LocalCommand.TakeNote -> "записать заметку: ${local.text}"
             is LocalCommand.Alarm -> "будильник на ${local.time}" + if (local.days.isEmpty()) "" else ", по дням: " + local.days.joinToString()
             is LocalCommand.Event -> "в календарь " + listOf("сегодня", "завтра", "послезавтра")[local.day] + " в ${local.time} на ${local.minutes} мин: ${local.title}"
+            is LocalCommand.Cancel -> "отменить " + (if (local.all) "все: " else "") + local.kind.aloud + (local.time?.let { " на $it" } ?: if (local.about.isEmpty()) "" else ": ${local.about}")
+            LocalCommand.ListReminders -> "прочитать напоминания"
+            is LocalCommand.FindNotes -> if (local.about.isEmpty()) "прочитать последнюю заметку" else "найти заметку: ${local.about}"
             is LocalCommand.OpenApp -> "открыть приложение: ${local.app}"
             null -> "не команда"
         }
@@ -63,7 +66,8 @@ object ModelAnswer {
         val args = try { JSONObject(m.groupValues[2]) } catch (_: JSONException) { return Understood() }
         fun text(name: String) = args.optString(name).trim()
         fun known(command: LocalCommand?) = Understood(local = command)
-        if (about[text("action").ifEmpty { text("query") }]?.containsMatchIn(plain(phrase)) == false) return Understood()
+        // What is not named in the phrase itself is only a guess.
+        if (about[text("action").ifEmpty { text("query") }.ifEmpty { m.groupValues[1] }]?.containsMatchIn(plain(phrase)) == false) return Understood()
         return when (m.groupValues[1]) {
             "device_control" -> {
                 val action = text("action")
@@ -94,6 +98,7 @@ object ModelAnswer {
         }
     }
 
+    private const val VIDEO = "видео|запис|запиш|съемк|сним|пиши"
     private const val VOLUME = "гром|звук|тих|тиш|слыш|прибав|убав|ор(е|и)|крич|глух|оглох"
 
     /** Of these it is too often mistaken: the subject itself must have been named. */
@@ -102,6 +107,8 @@ object ModelAnswer {
         "media_next" to "след|дальше|друг|перекл", "media_prev" to "пред|прошл|назад|верн", "translator_on" to "перевод", "translator_off" to "перевод",
         "meeting_on" to "конспект|встреч|разговор|записывай", "meeting_off" to "конспект|встреч",
         // A scrap of a phrase looks like it too, and then the talk would end without a word.
+        "take_photo" to "фот|сним|щелк|кадр|запечатл", "record_video_start" to VIDEO, "record_video_stop" to VIDEO,
+        "read_calendar" to "календ|план|дел|встреч|занят|распис|свобод", "recent_calls" to "звон|пропущ|вызов|набирал", "read_messages" to "смс|sms|эсэм|сообщ",
         "volume_up" to VOLUME, "volume_down" to VOLUME, "set_volume" to VOLUME,
         "stop" to "стоп|хват|молч|тих|тиш|стан|прекра|довольн|достат|заткн|отбой|отмен|законч|конч|заверш|не надо|(^| )все( |$)").associate { it.first to Regex(it.second) }
 
@@ -112,6 +119,9 @@ object ModelAnswer {
         "set_alarm" -> Slots.alarm(phrase)
         "add_calendar_event" -> Slots.event(phrase)
         "open_app" -> Slots.app(phrase)?.let { LocalCommand.OpenApp(it) }
+        "cancel_timer", "cancel_reminder", "cancel_alarm" -> Slots.cancel(phrase)
+        "list_reminders" -> Slots.reminders(phrase)
+        "find_notes" -> Slots.notes(phrase)
         // Whom exactly, the contacts decide, and every word must have its place there.
         "call_contact" -> Slots.call(phrase)?.let { LocalCommand.Call(it) }
         else -> null

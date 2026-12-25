@@ -21,7 +21,10 @@ import org.json.JSONObject
 import java.time.DateTimeException
 import java.time.LocalDateTime
 
-data class Reminder(val id: Int, val at: Long, val text: String)
+data class Reminder(val id: Int, val at: Long, val text: String) {
+    val timer get() = text == TIMER
+    companion object { const val TIMER = "Время вышло" }
+}
 
 /** Timers and reminders. The model gives a number of minutes or a time; everything exact is done here. */
 object Reminders : JsonStore<Reminder>("reminders.json",

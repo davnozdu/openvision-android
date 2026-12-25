@@ -36,6 +36,9 @@ class Device(private val context: Context, private val settings: Settings) {
         access == null || access.on(context, settings)
     }
 
+    /** What may not be looked at is not sent along either. */
+    fun allowed(tool: String) = need(tool)?.on(context, settings) != false
+
     private fun need(tool: String) = when (tool) {
         "read_calendar", "add_event" -> Access.CALENDAR
         "read_notifications" -> Access.NOTIFICATIONS
@@ -53,7 +56,7 @@ class Device(private val context: Context, private val settings: Settings) {
                 if (it == null) "Android ещё не подключил чтение уведомлений, попробуйте через минуту"
                 else if (it.isEmpty()) "Таких уведомлений нет" else FOREIGN + it.joinToString("\n\n")
             }
-            "where_am_i" -> place()
+            "where_am_i" -> place(args.optBoolean("quick"))
             else -> context.getSystemService(BatteryManager::class.java).let { "Телефон заряжен на ${it.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)}%" + if (it.isCharging) ", заряжается" else "" }
         }
     }
@@ -117,12 +120,14 @@ class Device(private val context: Context, private val settings: Settings) {
         return "Записано в календарь «${calendar.second}» на ${time(start)}"
     }
 
+    /** Where the phone was some minutes ago is near enough for the weather, and known at once. */
     @SuppressLint("MissingPermission") // [run] has checked it
-    private suspend fun place(): String {
+    private suspend fun place(quick: Boolean = false): String {
         val places = context.getSystemService(LocationManager::class.java)
         val source = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER).firstOrNull(places::isProviderEnabled)
             ?: return "Местоположение на телефоне выключено"
-        val here: Location = withTimeoutOrNull(3000) {
+        val recent = if (!quick) null else places.getProviders(true).mapNotNull(places::getLastKnownLocation).maxByOrNull { it.time }?.takeIf { System.currentTimeMillis() - it.time < 15 * 60_000 }
+        val here: Location = recent ?: withTimeoutOrNull(3000) {
             suspendCancellableCoroutine<Location?> { c -> places.getCurrentLocation(source, null, context.mainExecutor) { if (c.isActive) c.resume(it) } }
         } ?: places.getLastKnownLocation(source)?.takeIf { System.currentTimeMillis() - it.time < 10 * 60_000 } ?: return "Не удалось определить место"
         val address = try {

@@ -42,6 +42,27 @@ object Actions {
         return start(context, intent, "Будильник на %d:%02d поставлен.".format(alarm.time.hour, alarm.time.minute))
     }
 
+    /** The clock keeps its alarms to itself: only the nearest of them can be seen to be gone. */
+    suspend fun cancelAlarm(context: Context, command: LocalCommand.Cancel): String? {
+        val alarms = context.getSystemService(android.app.AlarmManager::class.java)
+        val before = alarms.nextAlarmClock?.triggerTime ?: return "Включённых будильников нет."
+        val intent = Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        val time = command.time
+        when {
+            command.all -> intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_ALL)
+            time != null -> intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME).putExtra(AlarmClock.EXTRA_HOUR, time.hour).putExtra(AlarmClock.EXTRA_MINUTES, time.minute)
+            else -> intent.putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_NEXT)
+        }
+        val said = start(context, intent, "") ?: return null
+        if (said.isNotEmpty()) return said
+        repeat(10) {
+            kotlinx.coroutines.delay(200)
+            val now = alarms.nextAlarmClock?.triggerTime
+            if (now != before && (!command.all || now == null)) return if (command.all) "Будильники отменены." else "Будильник отменён."
+        }
+        return "Часы не подтвердили отмену, проверьте будильник на телефоне."
+    }
+
     fun open(context: Context, app: String): String? {
         fun kind(category: String) = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
         fun named(name: String) = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(name)

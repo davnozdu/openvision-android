@@ -10,6 +10,7 @@ import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.Order
 import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.Understood
@@ -229,6 +230,36 @@ class TextTest {
         for (t in listOf("Сделай фото", "Сделай фото на память", "Ну и сделай фото", "А потом сделай фото")) assertEquals(t, true, LocalCommand.whole(t, photo).known)
         val note = Understood(local = LocalCommand.TakeNote("купить хлеб и позвонить маме"))
         assertEquals(note, LocalCommand.whole("Запиши купить хлеб и позвони маме", note))
+    }
+
+    @Test fun whatIsSetCanBeTakenBack() {
+        fun at(h: Int, m: Int) = java.time.LocalTime.of(h, m)
+        val timer = LocalCommand.Kind.TIMER; val alarm = LocalCommand.Kind.ALARM; val reminder = LocalCommand.Kind.REMINDER
+        assertEquals(LocalCommand.Cancel(timer), LocalCommand.of("Отмени таймер, пожалуйста"))
+        assertEquals(LocalCommand.Cancel(timer, all = true), LocalCommand.of("Отмени все таймеры"))
+        assertEquals(LocalCommand.Cancel(alarm), LocalCommand.of("Выключи будильник"))
+        assertEquals(LocalCommand.Cancel(alarm, time = at(21, 25)), LocalCommand.of("Удали будильник на девять вечера двадцать пять"))
+        assertEquals(LocalCommand.Cancel(reminder, about = "позвонить в банк"), LocalCommand.of("Удали напоминание позвонить в банк"))
+        assertEquals(LocalCommand.Cancel(reminder, about = "врача"), LocalCommand.of("Убери напоминание про врача"))
+        for (t in listOf("Отмени таймеры", "Отмени таймер через час", "Отмени будильник кроме субботы", "Не отменяй таймер", "Отмени встречу", "Отмени все напоминания про врача")) assertNull(t, LocalCommand.of(t))
+        for (t in listOf("Прочитай мои напоминания", "Какие у меня напоминания", "Список напоминаний")) assertEquals(t, LocalCommand.ListReminders, LocalCommand.of(t))
+        assertEquals(LocalCommand.FindNotes("домофон"), LocalCommand.of("Что я записывал про домофон?"))
+        assertEquals(LocalCommand.FindNotes("вайфай"), LocalCommand.of("Поищи в заметках вайфай"))
+        assertEquals(LocalCommand.FindNotes(""), LocalCommand.of("Прочитай последнюю заметку"))
+        for (t in listOf("Поставь яркость на семьдесят", "Найди заметку", "Напоминания")) assertNull(t, LocalCommand.of(t))
+        assertEquals(LocalCommand.Cancel(timer), ModelAnswer.read("<start_function_call>call:cancel_timer{", "Отмени таймер").local)
+        assertNull(ModelAnswer.read("<start_function_call>call:cancel_timer{", "Останови это").local)
+        assertNull(ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"take_photo\"}<end_function_call>", "Сделай что-нибудь").local)
+    }
+
+    @Test fun onlyWhatIsAskedAboutIsSentAlong() {
+        assertEquals(listOf(Facts.CALENDAR), Facts.of("Когда у меня встреча с Андреем?"))
+        assertEquals(listOf(Facts.PLACE), Facts.of("Какая завтра погода?"))
+        assertEquals(listOf(Facts.PLACE), Facts.of("Где ближайшая аптека?"))
+        assertEquals(listOf(Facts.NOTES), Facts.of("О чём мои заметки за неделю?"))
+        assertEquals(listOf(Facts.MESSAGES), Facts.of("Кто мне написал?"))
+        for (t in listOf("Какая погода в Токио?", "Кто написал Войну и мир".replace("написал", "сочинил"), "Расскажи анекдот", "Сколько лет Пушкину?", "Планета Марс большая?")) assertEquals(t, emptyList<Facts>(), Facts.of(t))
+        assertEquals(8, Facts.days("Что у меня в пятницу"))
     }
 
     @Test fun orderIsKnownByItsFirstWord() {

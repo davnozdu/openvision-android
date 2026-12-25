@@ -28,6 +28,11 @@ sealed interface LocalCommand {
     data class Event(val day: Int, val time: java.time.LocalTime, val minutes: Int, val title: String) : LocalCommand
     /** By the names of the small model: maps, telegram… */
     data class OpenApp(val app: String) : LocalCommand
+    enum class Kind(val aloud: String) { TIMER("таймер"), REMINDER("напоминание"), ALARM("будильник") }
+    /** [about]: the words of the reminder; [time]: of the alarm. Neither: the only one there is. */
+    data class Cancel(val kind: Kind, val all: Boolean = false, val about: String = "", val time: java.time.LocalTime? = null) : LocalCommand
+    data object ListReminders : LocalCommand
+    data class FindNotes(val about: String) : LocalCommand
 
     companion object {
         val WEEK = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -112,7 +117,7 @@ sealed interface LocalCommand {
                 Regex("^((поставь|заведи|установи) )?будильник |^разбуди ").containsMatchIn(text) -> Slots.alarm(utterance)
                 Regex("^(запиши|создай|сделай|добавь) (мне |себе )?(в )?(новую )?(заметк[уи]|блокнот) |^(запиши|пометь|отметь) себе ").containsMatchIn(text) -> Slots.note(utterance)
                 Regex("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) -> Slots.app(text)?.let { OpenApp(it) }
-                else -> null
+                else -> Slots.cancel(utterance) ?: Slots.reminders(utterance) ?: Slots.notes(utterance)
             }
         }
 

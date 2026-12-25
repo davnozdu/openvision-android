@@ -21,6 +21,7 @@ import com.davnozdu.openvision.text.Aloud
 import com.davnozdu.openvision.text.BargeIn
 import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.Lesson
+import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Understood
@@ -467,6 +468,9 @@ class Assistant(
                 Reminders.add(context, at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), command.text)
                 say("Хорошо, напомню " + listOf("сегодня", "завтра", "послезавтра")[command.day] + " в " + command.time.format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             }
+            is LocalCommand.Cancel -> say((if (command.kind == LocalCommand.Kind.ALARM) Actions.cancelAlarm(context, command) else tools.cancel(command)) ?: return false)
+            LocalCommand.ListReminders -> say(tools.remindersAloud())
+            is LocalCommand.FindNotes -> say(tools.noteAloud(command.about) ?: return false)
             is LocalCommand.Call -> {
                 // Nobody is rung up unless the phrase itself has the order in it.
                 val (number, name) = (if (tools.phone.ordered(text)) tools.phone.whom(command.order) else null) ?: return false
@@ -733,8 +737,12 @@ class Assistant(
         if (photo == null) picture = null
         if (shown != null) keep(shown, false)
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
+        // Sent along with the question, but not kept in the talk: tomorrow it is out of date.
+        val facts = if (shown != null) "" else tools.facts(question)
+        if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
+        val asked = if (facts.isEmpty()) turn.first() else LlmClient.message("user", "$question\n\n[Данные с телефона к этому вопросу]\n$facts")
         for (step in 1..MAX_STEPS) {
-            val messages = listOf(LlmClient.message("system", prompt())) + history + turn
+            val messages = listOf(LlmClient.message("system", prompt())) + history + asked + turn.drop(1)
             val reply = llm.reply(messages, tools.list().takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
             turn += reply.message()
             val calls = reply.toolCalls()
@@ -863,6 +871,7 @@ class Assistant(
 Когда для ответа нужно видеть то, на что смотрит пользователь («что это», «прочитай», «переведи вывеску»), сразу вызывай take_photo, не спрашивая. Если просят сфотографировать или снять на память, вызывай его с save=true и коротко подтверди.
 Видео ты сам не включаешь: для него пользователь говорит «начни запись» и «останови запись».
 О свежем и о том, в чём не уверен (погода, новости, цены, часы работы, отзывы), ищи через web_search и отвечай только по найденному.
+Данные с телефона могут уже стоять под вопросом: тогда отвечай сразу по ним, не вызывая инструмент.
 Просят напомнить, засечь время, записать или запомнить: вызывай инструмент, а не обещай на словах.
 Календарь, уведомления, SMS, звонки и место узнавай через инструменты, если они есть. Нет нужного: скажи, что доступ включают в настройках «Раи», раздел «Доступ к телефону». Отправлять сообщения не умеешь.
 ${if (tools.phone.on) "Просят позвонить: сразу найди номер и вызови call, ничего не говоря перед этим. Спрашивай согласие, только если этого попросит call.\n" else ""}Если на снимке чего-то не разобрать, так и скажи, не выдумывай.

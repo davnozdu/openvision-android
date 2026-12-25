@@ -203,6 +203,32 @@ object Slots {
         }
     }
 
+    private val cancel = Regex("^(?:отмени|отменить|удали|убери|сбрось|останови|выключи|отключи|сними)(?: мне| мой| мое| мои)?( все)?(?: мои)? (таймер|таймеры|напоминание|напоминания|напоминалку|напоминалки|будильник|будильники)(?: (.+))?$")
+
+    /** «отмени таймер», «удали напоминание про врача», «убери будильник на семь» */
+    fun cancel(phrase: String): LocalCommand? {
+        val m = cancel.matchEntire(figures(trimmed(phrase))) ?: return null
+        val kind = when { m.groupValues[2].startsWith("тайм") -> LocalCommand.Kind.TIMER; m.groupValues[2].startsWith("буд") -> LocalCommand.Kind.ALARM; else -> LocalCommand.Kind.REMINDER }
+        val all = m.groupValues[1].isNotEmpty()
+        val rest = m.groupValues[3]
+        if (rest.isEmpty()) return if (all || !Regex("[ыи]$|ия$").containsMatchIn(m.groupValues[2])) LocalCommand.Cancel(kind, all) else null
+        if (all) return null
+        return when (kind) {
+            LocalCommand.Kind.TIMER -> null
+            LocalCommand.Kind.ALARM -> time(rest)?.takeIf { rest.without(it.at).isEmpty() }?.let { LocalCommand.Cancel(kind, time = it.value) }
+            LocalCommand.Kind.REMINDER -> text(rest.removePrefix("об "), phrase)?.let { LocalCommand.Cancel(kind, about = it) }
+        }
+    }
+
+    private val reminders = Regex("^(?:(?:покажи|прочитай|прочти|назови|перечисли)(?: мне)?(?: все)?(?: мои)? напоминания|(?:какие|есть ли)(?: у меня)?(?: есть)? (?:напоминания|таймеры)|список напоминаний|что(?: у меня)? в напоминаниях)$")
+    fun reminders(phrase: String): LocalCommand? = LocalCommand.ListReminders.takeIf { reminders.matches(trimmed(phrase)) }
+
+    private val notes = Regex("^(?:(?:найди|поищи|прочитай|прочти|покажи)(?: мне)?(?: мою| мои)? (?:заметк[уи]|в заметках)|что я (?:записывал|записал|записывала|записала))(?: (?:про|о|об|насчет))? (.+)$")
+    private val newest = Regex("^(?:прочитай|прочти|покажи|найди)(?: мне)?(?: мою| мои)? последн(?:юю|ие) заметк[уи]$|^(?:какие у меня|покажи(?: мои)?|прочитай(?: мои)?) заметки$")
+    fun notes(phrase: String): LocalCommand? = trimmed(phrase).let { text ->
+        if (newest.matches(text)) LocalCommand.FindNotes("") else notes.matchEntire(text)?.let { LocalCommand.FindNotes(it.groupValues[1]) }
+    }
+
     private val ring = Regex("(^| )(позвони|звони|звякни|набери|набрать|вызови|соедини|дозвонись|перезвони)")
 
     /** «набери-ка маму в Чехии» → «набери маму чехия»: whom, the contacts decide. */

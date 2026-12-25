@@ -78,7 +78,8 @@ Java_com_davnozdu_openvision_llm_NativeCommands_nativeOpen(JNIEnv *env, jclass c
 }
 
 /* What these are called with is taken from the phrase itself, see Slots: their names are the whole answer. */
-static const char *const enough[] = {"call:call_contact{", "call:set_alarm{", "call:set_timer{", "call:set_reminder{", "call:add_note{", "call:add_calendar_event{", "call:open_app{"};
+static const char *const enough[] = {"call:call_contact{", "call:set_alarm{", "call:set_timer{", "call:set_reminder{", "call:add_note{", "call:add_calendar_event{", "call:open_app{",
+                                     "call:cancel_timer{", "call:cancel_reminder{", "call:cancel_alarm{", "call:list_reminders{", "call:find_notes{"};
 
 static bool told(const char *out, int len) {
     for (size_t i = 0; i < sizeof enough / sizeof *enough; i++) {
