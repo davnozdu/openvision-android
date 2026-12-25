@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
+import android.util.ArrayMap;
 import android.util.Log;
 import android.util.Size;
 import android.view.Surface;
@@ -35,10 +36,22 @@ public final class Hook {
         Class<?> manager = Class.forName("android.os.ServiceManager");
         Field field = manager.getDeclaredField("sCache");
         field.setAccessible(true);
-        Map<String, IBinder> cache = (Map<String, IBinder>) field.get(null);
-        cache.put(SERVICE, (IBinder) proxy(new CameraBinder(manager, cache), IBinder.class));
+        // Android fills this list while the app starts and insists that it is empty before that, so nothing may be put in it.
+        Cache cache = new Cache((IBinder) proxy(new CameraBinder(manager), IBinder.class));
+        cache.putAll((Map<String, IBinder>) field.get(null));
+        field.set(null, cache);
         Log.i(TAG, "ready");
     }
+
+    /** The system's list of services, with ours in the place of the camera. */
+    private static final class Cache extends ArrayMap<String, IBinder> {
+        private final IBinder camera;
+        Cache(IBinder camera) { this.camera = camera; }
+        @Override public IBinder get(Object name) { return SERVICE.equals(name) && ASKING.get() == null ? camera : super.get(name); }
+    }
+
+    /** Set while we ask for the real service ourselves. */
+    private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
 
     private static Object proxy(InvocationHandler handler, Class<?>... faces) {
         return Proxy.newProxyInstance(Hook.class.getClassLoader(), faces, handler);
@@ -51,17 +64,16 @@ public final class Hook {
     /** The service itself is asked for only when the app first needs a camera. */
     private static final class CameraBinder implements InvocationHandler {
         private final Class<?> manager;
-        private final Map<String, IBinder> cache;
         private IBinder real;
         private Object service;
 
-        CameraBinder(Class<?> manager, Map<String, IBinder> cache) { this.manager = manager; this.cache = cache; }
+        CameraBinder(Class<?> manager) { this.manager = manager; }
 
         @Override public synchronized Object invoke(Object self, Method method, Object[] args) throws Throwable {
             if (real == null || !real.isBinderAlive()) {
-                cache.remove(SERVICE);
+                ASKING.set(true);
                 try { real = (IBinder) manager.getMethod("getService", String.class).invoke(null, SERVICE); }
-                finally { cache.put(SERVICE, (IBinder) self); }
+                finally { ASKING.remove(); }
                 service = null;
                 if (real == null) throw new IllegalStateException("no camera service");
             }
