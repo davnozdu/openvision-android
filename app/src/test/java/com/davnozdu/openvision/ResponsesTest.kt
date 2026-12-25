@@ -36,6 +36,13 @@ class ResponsesTest {
         assertEquals(2, ours.getJSONObject(0).getJSONArray("tools").length())
     }
 
+    @Test fun thinksAsBrieflyAsTheModelCan() {
+        assertEquals("none", Responses.effort("none") { false })
+        assertEquals("low", Responses.effort("none") { it == "none" })
+        assertEquals(null, Responses.effort("none") { true })
+        assertEquals(false, Responses.request("m", emptyList(), null, effort = null).has("reasoning"))
+    }
+
     @Test fun callComesBackAsItCame() {
         val item = JSONObject("""{"type":"function_call","call_id":"c1","namespace":"ochki","name":"look","arguments":"{\"a\":1}"}""")
         val reply = StreamedReply()

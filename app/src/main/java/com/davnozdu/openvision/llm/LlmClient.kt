@@ -19,6 +19,8 @@ open class LlmException(message: String) : IOException(message)
 
 /** Whoever answers. */
 interface Model {
+    /** Called when a question is about to come. */
+    suspend fun warm() {}
     /** Streams one reply; [onText] gets the text as it arrives. */
     suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply
     suspend fun models(): List<String>
@@ -93,9 +95,11 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
                     }
                 }
                 if (code !in 200..299) throw explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty())
+                // After a whole answer the connection is kept for the next question.
                 read(connection)
-            } finally {
+            } catch (t: Throwable) {
                 connection.disconnect()
+                throw t
             }
         }
 

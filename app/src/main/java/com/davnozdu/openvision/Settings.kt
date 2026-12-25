@@ -38,7 +38,9 @@ class Settings(context: Context) {
         set(v) = keep("chatgpt", v)
     /** Whether there is somebody to answer. */
     val ready get() = when (providerId) { "custom" -> true; "chatgpt" -> ChatGptPlan(this).signedIn; else -> key.isNotBlank() }
-    fun client(): Model = if (providerId == "chatgpt") PlanClient(ChatGptPlan(this), model) else LlmClient(url, key, model)
+    fun client(): Model = if (providerId == "chatgpt") PlanClient(ChatGptPlan(this), model, thinking) else LlmClient(url, key, model)
+    /** How long ChatGPT thinks before it answers: none, low, medium or high. */
+    var thinking by text("thinking", "none")
     var searchKey: String
         get() = secret("search_key")
         set(v) = keep("search_key", v)

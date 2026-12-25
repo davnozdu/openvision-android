@@ -372,9 +372,19 @@ private fun PlanFields(settings: Settings) {
     } else {
         Note("Используется план ChatGPT: ${plan.email}")
         OutlinedButton({ attempt { models = settings.client().models(); open = models.isNotEmpty() } }, Modifier.fillMaxWidth(), enabled = job == null) {
-            Text(if (model.isBlank()) "Модель: выбирает ChatGPT" else "Модель: $model")
+            Text(if (model.isBlank()) "Модель: первая в списке ChatGPT" else "Модель: $model")
         }
-        DropdownMenu(open, { open = false }) { for (m in models) DropdownMenuItem({ Text(m) }, { model = m; settings.model = m; open = false }) }
+        Note("Название с mini обычно значит быстрее и экономнее, без него умнее и медленнее.")
+        var thinking by remember { mutableStateOf(settings.thinking) }
+        var choosing by remember { mutableStateOf(false) }
+        val lengths = listOf("none" to "Сразу, без размышления", "low" to "Коротко", "medium" to "Средне", "high" to "Долго, для сложных вопросов")
+        OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text("Размышление: " + lengths.first { it.first == thinking }.second.lowercase()) }
+        DropdownMenu(choosing, { choosing = false }) { for ((id, title) in lengths) DropdownMenuItem({ Text(title) }, { thinking = id; settings.thinking = id; choosing = false }) }
+        Note("Чем дольше размышление, тем позже ответ и тем быстрее тратится лимит. Если модель не умеет отвечать сразу, она думает коротко.")
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem({ Text("Первая в списке ChatGPT") }, { model = ""; settings.model = ""; open = false })
+            for (m in models) DropdownMenuItem({ Text(m) }, { model = m; settings.model = m; open = false })
+        }
         OutlinedButton({ browse(ChatGptPlan.USAGE) }, Modifier.fillMaxWidth()) { Text("Расход и лимит для «Раи»") }
         OutlinedButton({ attempt { plan.signOut() } }, Modifier.fillMaxWidth(), enabled = job == null) { Text("Выйти") }
     }

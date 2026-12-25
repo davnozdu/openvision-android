@@ -1,5 +1,6 @@
 package com.davnozdu.openvision.llm
 
+import android.os.SystemClock
 import android.util.Log
 import com.davnozdu.openvision.Settings
 import java.io.IOException
@@ -194,30 +195,46 @@ class ChatGptPlan(private val settings: Settings) {
 }
 
 /** The same talk as [LlmClient], in the only form that the plan takes: the Responses API, streamed and stored nowhere. */
-class PlanClient(private val plan: ChatGptPlan, private val model: String) : Model {
+class PlanClient(private val plan: ChatGptPlan, private val model: String, private val thinking: String = "none") : Model {
     override suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply {
-        var name = model
-        if (name.isBlank()) name = models().firstOrNull() ?: throw LlmException("План ChatGPT не предложил ни одной модели")
-        val body = Responses.request(name, messages, tools, ownSearch)
-        return try { ask(body, onText) } catch (e: PlanException) {
-            Log.w("ChatGptPlan", "refused: ${e.message}")
-            when {
-                e.code !in 400..403 -> throw e
-                // Not every model can be told how long to think.
-                e.message.orEmpty().contains("reasoning") -> { body.remove("reasoning"); ask(body, onText) }
-                // Not every account may search.
-                ownSearch && e.message.orEmpty().contains("web_search") -> { ownSearch = false; ask(Responses.request(name, messages, tools, false), onText) }
-                else -> throw e
+        val name = model.ifBlank { first() }
+        while (true) {
+            val effort = Responses.effort(thinking) { "$name/$it" in refused }
+            try { return ask(Responses.request(name, messages, tools, SEARCH !in refused, effort), onText) } catch (e: PlanException) {
+                Log.w("ChatGptPlan", "refused: ${e.message}")
+                val why = e.message.orEmpty()
+                // Not every model can think as briefly as asked, and not every account may search. It is remembered, not asked each time.
+                val news = e.code in 400..403 && when {
+                    effort != null && "reasoning" in why -> refused.add("$name/$effort")
+                    "web_search" in why -> refused.add(SEARCH)
+                    else -> false
+                }
+                if (!news) { if (model.isBlank()) offered = null; throw e }
             }
         }
     }
 
-    /** ChatGPT searches the internet itself, without a key of its own. */
-    private var ownSearch = true
+    /** The model that ChatGPT itself puts first. Asking for the list before every question would only cost time. */
+    private suspend fun first(): String {
+        offered?.takeIf { it.first == plan.email }?.let { return it.second }
+        return models().firstOrNull() ?: throw LlmException("План ChatGPT не предложил ни одной модели")
+    }
+
+    /** While the question is still being spoken: a fresh token, the model's name and an open connection. */
+    override suspend fun warm() { models() }
+
+    private companion object {
+        const val SEARCH = "web_search"
+        val refused: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        /** Whose plan it is and the first model of it. */
+        @Volatile var offered: Pair<String, String>? = null
+    }
 
     private suspend fun ask(body: JSONObject, onText: suspend (String) -> Unit) = signed { key ->
+        val asked = SystemClock.elapsedRealtime()
         LlmClient.request("${ChatGptPlan.API}/responses", key, body, this::explain) { connection ->
             val reply = StreamedReply()
+            var first = true
             var done = false
             connection.inputStream.bufferedReader().use { reader ->
                 while (!done) {
@@ -230,7 +247,12 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String) : Mod
                         "response.incomplete" -> throw LlmException("Ответ ChatGPT оборвался")
                         "response.failed" -> throw explain(200, event.getJSONObject("response").toString())
                         "error" -> throw explain(200, event.toString())
-                        else -> Responses.chunk(event)?.let { val text = reply.accept(it); if (text.isNotEmpty()) onText(text) }
+                        else -> Responses.chunk(event)?.let { val text = reply.accept(it)
+                            if (text.isNotEmpty()) {
+                                if (first) { first = false; Log.i("ChatGptPlan", "first words after ${SystemClock.elapsedRealtime() - asked} ms") }
+                                onText(text)
+                            }
+                        }
                     }
                 }
             }
@@ -246,7 +268,7 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String) : Mod
             val list = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).getJSONArray("models")
             (0 until list.length()).map(list::getJSONObject).filter { it.optString("visibility") == "list" }.map { it.getString("slug") }
         }
-    }
+    }.also { names -> names.firstOrNull()?.let { offered = plan.email to it } }
 
     /** A token may be withdrawn before its time: it is renewed once. */
     private suspend fun <T> signed(call: suspend (String) -> T): T =
@@ -272,7 +294,10 @@ object Responses {
     private const val ITEM = "openai_item"
     private const val SEARCH = "web_search"
 
-    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?, ownSearch: Boolean = true): JSONObject {
+    /** The wanted length of thinking, or the next one up that the model has not refused; null leaves it to the model. */
+    fun effort(wanted: String, refused: (String) -> Boolean): String? = (listOf(wanted, "low").distinct()).firstOrNull { !refused(it) }
+
+    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?, ownSearch: Boolean = true, effort: String? = "low"): JSONObject {
         val input = JSONArray()
         val orders = StringBuilder()
         for (m in messages) when (m.getString("role")) {
@@ -292,7 +317,7 @@ object Responses {
             else -> input.put(JSONObject().put("role", "user").put("content", content(m.get("content"))))
         }
         val body = JSONObject().put("model", model).put("instructions", orders.toString()).put("input", input).put("store", false).put("stream", true)
-            .put("reasoning", JSONObject().put("effort", "low"))
+        if (effort != null) body.put("reasoning", JSONObject().put("effort", effort))
         if (tools != null && tools.length() > 0) {
             val list = JSONArray()
             for (i in 0 until tools.length()) {
@@ -301,7 +326,7 @@ object Responses {
             }
             // The plan takes functions only in a group.
             val all = JSONArray().put(JSONObject().put("type", "namespace").put("name", GROUP).put("description", "Возможности очков и телефона.").put("tools", list))
-            if (ownSearch) all.put(JSONObject().put("type", SEARCH))
+            if (ownSearch) all.put(JSONObject().put("type", SEARCH).put("search_context_size", "low"))
             body.put("tools", all)
         }
         return body

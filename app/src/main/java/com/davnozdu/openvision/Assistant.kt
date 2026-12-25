@@ -104,6 +104,7 @@ class Assistant(
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
         if (busy()) interrupt()
+        if (settings.ready) scope.launch { try { settings.client().warm() } catch (e: IOException) { Log.i("Assistant", "not warmed: ${e.message}") } catch (_: org.json.JSONException) { } }
         if (state.value.microphone.isNotEmpty()) { speaker.chime(); keepListening(); return }
         // The tone comes once the microphone really hears, see [onMicrophone]; it closes again if it never does.
         asked = true
