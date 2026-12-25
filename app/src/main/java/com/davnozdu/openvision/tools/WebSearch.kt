@@ -9,11 +9,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** Tavily when there is a key: real results. Without one, DuckDuckGo's reference answers: facts and definitions, no news. */
+/** Tavily or Exa when there is a key, told apart by its look: real results. Without one, DuckDuckGo's reference answers: facts and definitions, no news. */
 object WebSearch {
     suspend fun search(query: String, key: String): String = withContext(Dispatchers.IO) {
         try {
-            if (key.isNotEmpty()) tavily(query, key)
+            if (key.startsWith("tvly-")) tavily(query, key)
+            else if (key.isNotEmpty()) exa(query, key)
             else reference(JSONObject(get(URL("https://api.duckduckgo.com/?format=json&no_html=1&skip_disambig=1&q=" + URLEncoder.encode(query, "UTF-8")), null, null)))
                 ?: "Ничего не найдено. Для новостей, погоды и цен нужен ключ поиска: Настройки, Поиск в интернете."
         } catch (e: IOException) { "Поиск не удался: ${e.message}" } catch (e: JSONException) { "Поиск прислал непонятный ответ" }
@@ -24,10 +25,19 @@ object WebSearch {
         return found(JSONObject(get(URL("https://api.tavily.com/search"), key, body.toString())))
     }
 
+    private fun exa(query: String, key: String): String {
+        val body = JSONObject().put("query", query).put("numResults", 5).put("contents", JSONObject().put("highlights", true))
+        return found(JSONObject(get(URL("https://api.exa.ai/search"), key, body.toString())))
+    }
+
     fun found(reply: JSONObject): String {
         val out = StringBuilder(if (reply.isNull("answer")) "" else reply.optString("answer"))
         val results = reply.optJSONArray("results")
-        for (i in 0 until (results?.length() ?: 0)) results!!.getJSONObject(i).let { out.append("\n\n${it.optString("title")}\n${it.optString("content").take(800)}") }
+        for (i in 0 until (results?.length() ?: 0)) results!!.getJSONObject(i).let {
+            val lines = it.optJSONArray("highlights")
+            val text = if (lines == null) it.optString("content") else (0 until lines.length()).joinToString("\n", transform = lines::optString)
+            out.append("\n\n${it.optString("title")}\n${text.take(800)}")
+        }
         return out.toString().trim().ifEmpty { "Ничего не найдено" }
     }
 

@@ -89,8 +89,8 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.VOICE -> Voice(settings)
                 Page.SEARCH -> {
                     if (settings.providerId == "chatgpt") Note("Сейчас отвечает ChatGPT по подписке: он ищет в интернете сам, ключ не нужен. Ключ пригодится для других ИИ.")
-                    Note("Для новостей, погоды, цен и отзывов нужен ключ Tavily. Его дают бесплатно на tavily.com, с месячным лимитом. Без ключа помощник находит только справочные факты.")
-                    Field("Ключ Tavily", settings.searchKey, secret = true) { settings.searchKey = it }
+                    Note("Для новостей, погоды, цен и отзывов нужен ключ Exa (exa.ai) или Tavily (tavily.com). Оба дают бесплатные запросы, какой это ключ, приложение поймёт само. Без ключа помощник находит только справочные факты.")
+                    Field("Ключ Exa или Tavily", settings.searchKey, secret = true) { settings.searchKey = it }
                 }
                 Page.ABOUT_ME -> {
                     Note("Что помощнику стоит знать: город, языки, аллергии, как к вам обращаться. Отправляется вместе с каждым вопросом.")
@@ -109,7 +109,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Card {
         Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
         Divider()
-        Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else "Tavily") { open(Page.SEARCH) }
+        Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
         Divider()
         Item(Icons.Person, "О вас", if (settings.about.isBlank()) "" else "Заполнено") { open(Page.ABOUT_ME) }
     }

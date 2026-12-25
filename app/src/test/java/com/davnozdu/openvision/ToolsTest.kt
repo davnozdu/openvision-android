@@ -26,6 +26,7 @@ class ToolsTest {
 
     @Test fun searchReplies() {
         assertEquals("Да.\n\nА\nб", WebSearch.found(JSONObject("""{"answer":"Да.","results":[{"title":"А","content":"б"}]}""")))
+        assertEquals("А\nб\nв", WebSearch.found(JSONObject("""{"results":[{"title":"А","highlights":["б","в"]}]}""")))
         assertEquals("Ничего не найдено", WebSearch.found(JSONObject("""{"answer":null,"results":[]}""")))
         assertEquals("Столица", WebSearch.reference(JSONObject("""{"Answer":{"id":"x"},"AbstractText":"Столица"}""")))
         assertNull(WebSearch.reference(JSONObject("""{"Answer":"","RelatedTopics":[]}""")))
