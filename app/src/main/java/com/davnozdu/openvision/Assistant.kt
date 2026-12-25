@@ -95,7 +95,12 @@ class Assistant(
     }
 
     /** Called from the microphone's thread. */
-    fun onSound(pcm: ShortArray, n: Int) { recorder?.sound(pcm, n) }
+    fun onSound(pcm: ShortArray, n: Int) {
+        val current = recorder ?: return
+        current.sound(pcm, n)
+        // Say it at once: the walk goes on, and nothing more is being recorded.
+        if (current.failure != null) scope.launch { if (recorder === current) speak(stopRecording()) }
+    }
 
     fun record(on: Boolean) {
         interrupt()
@@ -252,6 +257,7 @@ class Assistant(
             turn += reply.message()
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
+            if (reply.content.isNotBlank()) onText("\n")
             var photo: Photo? = null
             for (call in calls) {
                 val result = try {
