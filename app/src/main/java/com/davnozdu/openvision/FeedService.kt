@@ -110,8 +110,7 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        // Bluetooth, and then the other app on its way to the server, give the video so many bits a second: fewer frames are sharper ones.
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 15).also { camera = it }
+        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30).also { camera = it }
         val out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         var sending: Job? = null
         try {

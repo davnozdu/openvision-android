@@ -181,6 +181,7 @@ class GlassesCamera(
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> lastError = error.description })
         val opened = added ?: run { close(); throw CameraException("Камера очков не включилась" + reason(lastError)) }
         camera = opened
+        if (frameRate > 2) raiseBitrate(opened.stream)
         onStream(opened.stream)
         opened.stream.start().onFailure { error, _ -> lastError = error.description }
         if (withTimeoutOrNull(CONNECT_MS) { opened.stream.state.first { it == StreamState.STREAMING } } == null) {
@@ -188,6 +189,18 @@ class GlassesCamera(
             throw CameraException("Камера очков не включилась" + reason(lastError))
         }
         return opened
+    }
+
+    /** The SDK asks the glasses for 750 kbit/s at most, whatever the size of the picture, and has no setting for it.
+     * Bluetooth carries more; the glasses themselves go lower when it does not. */
+    private fun raiseBitrate(stream: Stream) {
+        try {
+            val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
+            val field = format.javaClass.getDeclaredField("bitRate").apply { isAccessible = true }
+            val before = field.getInt(format)
+            field.setInt(format, bitrate)
+            Log.i(TAG, "bitrate $before -> ${field.getInt(format)}")
+        } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed, its own bitrate stays", e) }
     }
 
     /** The running session, or a new one. */
@@ -238,11 +251,13 @@ class GlassesCamera(
         session?.stop(); session = null
     }
 
-    private companion object {
-        const val TAG = "GlassesCamera"
-        const val ACCESS_ATTEMPTS = 3
-        const val CONNECT_MS = 15_000L
-        const val FULL_PHOTO_MS = 25_000L
-        const val CAPTURE_MS = 12_000L
+    companion object {
+        /** Limit for the live video, bit/s. */
+        @Volatile var bitrate = 1_500_000
+        private const val TAG = "GlassesCamera"
+        private const val ACCESS_ATTEMPTS = 3
+        private const val CONNECT_MS = 15_000L
+        private const val FULL_PHOTO_MS = 25_000L
+        private const val CAPTURE_MS = 12_000L
     }
 }
