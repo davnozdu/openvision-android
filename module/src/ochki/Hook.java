@@ -8,7 +8,6 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
-import android.util.ArrayMap;
 import android.util.Log;
 import android.util.Size;
 import android.view.Surface;
@@ -44,7 +43,7 @@ public final class Hook {
     }
 
     /** The system's list of services, with ours in the place of the camera. */
-    private static final class Cache extends ArrayMap<String, IBinder> {
+    private static final class Cache extends HashMap<String, IBinder> {
         private final IBinder camera;
         Cache(IBinder camera) { this.camera = camera; }
         @Override public IBinder get(Object name) { return SERVICE.equals(name) && ASKING.get() == null ? camera : super.get(name); }
