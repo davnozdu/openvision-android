@@ -218,6 +218,11 @@ class TextTest {
         for (t in listOf("окно", "дверь", "Google", "")) assertNull(t, at(t))
     }
 
+    @Test fun smallPrintIsReadFromTheBestPicture() {
+        for (t in listOf("Прочитай, что здесь написано", "Что тут написано?", "Переведи вывеску", "Прочти этот ценник")) assertEquals(t, true, LocalCommand.look(t))
+        for (t in listOf("Прочитай новые смс", "Что там написано в сообщении", "Прочитай мои заметки", "Переведи слово кошка", "Прочитай напоминания", "Сделай фото")) assertEquals(t, false, LocalCommand.look(t))
+    }
+
     @Test fun aPhotoIsKnownEvenWhenMisheard() {
         assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай ходу."))
         for (t in listOf("Сделай ход", "Ходу", "Сделай ходу конём")) assertNull(t, LocalCommand.of(t))

@@ -544,7 +544,7 @@ class Assistant(
         val before = shooting
         if (fresh) cameraIdle?.cancel()
         val taking = if (!fresh) null else scope.async {
-            shoot(lens(LocalCommand.lens(question).second), true, ASIDE_MS, quick = true).also { taken ->
+            shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
                 closeCameraLater()
                 withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
             }
@@ -556,7 +556,7 @@ class Assistant(
             try {
                 val photo = if (taking != null) taking.await() else { before?.join(); last() }
                 Log.i(TAG, "picture for the question after ${SystemClock.elapsedRealtime() - began} ms")
-                if (withTimeoutOrNull(ASIDE_MS) { converse(question, photo) { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
+                if (withTimeoutOrNull(READ_MS) { converse(question, photo) { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
             } catch (e: CameraException) { said.clear(); said.append(e.message.orEmpty())
             } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); said.clear(); said.append("Про снимок ответить не получилось: нет связи с ИИ.")
             } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); said.clear(); said.append("Про снимок ответить не получилось.")
@@ -740,10 +740,12 @@ class Assistant(
         try {
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
+        // A frame of the running camera is small anyway; a picture that was taken goes whole.
+        val whole = photo != null || picture != null || !state.value.cameraOn
         val shown = photo ?: picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else null
         if (photo == null) picture = null
         if (shown != null) keep(shown, false)
-        turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
+        turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(question, shown.whole()) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
         // Sent along with the question, but not kept in the talk: tomorrow it is out of date.
         val facts = if (shown != null) "" else tools.facts(question)
         if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
@@ -779,6 +781,8 @@ class Assistant(
             }
             snap?.let { keep(it, detailed); turn += image("Снимок с камеры:", it, detailed) }
         }
+        // The next questions carry a lighter copy, or each of them would send the megabytes again.
+        if (shown != null && whole) turn[0] = image(question, shown, true)
         history += turn
         trimHistory()
         } catch (e: CancellationException) {
@@ -900,7 +904,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val PHOTO_MS = 5_000L
         /** A large picture that the AI has asked for: five seconds as measured, and some to spare. */
         private const val LOOK_MS = 9_000L
-        private const val ASIDE_MS = 25_000L
+        /** The AI with a picture in full size, some megabytes. */
+        private const val READ_MS = 45_000L
         /** The whole picture in the best quality comes slowly over Bluetooth, but nobody waits for it. */
         private const val FULL_MS = 75_000L
         private const val ALOUD_MS = 30_000L

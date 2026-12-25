@@ -37,14 +37,18 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
         return of(jpeg, "image/jpeg")
     }
 
-    fun forModel(detailed: Boolean): ByteArray {
-        val side = if (detailed) DETAILED_SIDE else MAX_SIDE
+    fun forModel(detailed: Boolean): ByteArray = forModel(if (detailed) DETAILED_SIDE else MAX_SIDE)
+
+    /** Every dot of it, for small print. */
+    fun whole(): ByteArray = forModel(Int.MAX_VALUE, 92)
+
+    private fun forModel(side: Int, quality: Int = 82): ByteArray {
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val longest = max(info.size.width, info.size.height)
             if (longest > side) decoder.setTargetSize(info.size.width * side / longest, info.size.height * side / longest)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
     }
 
     /** Puts the original into the phone's gallery, album «Очки». */
