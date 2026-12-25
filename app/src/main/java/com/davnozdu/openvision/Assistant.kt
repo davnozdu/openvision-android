@@ -491,6 +491,13 @@ class Assistant(
         else -> phoneCamera
     }
 
+    /** The AI names the phone without being asked to: only the owner's own words count. */
+    private fun byPhone(question: String, named: String): Boolean? {
+        val asked = LocalCommand.lens(question).second == true
+        if (named == "phone" && !asked) Log.i(TAG, "the AI wanted the phone's camera, not asked for")
+        return if (asked) true else null
+    }
+
     private suspend fun inTime(act: suspend () -> Boolean): Boolean =
         withTimeoutOrNull(PHONE_MS) { act() } ?: throw TooLong()
 
@@ -755,7 +762,7 @@ class Assistant(
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        snap = snap ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { shoot(it, save || detailed) }.also { closeCameraLater() }
+                        snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, save || detailed) }.also { closeCameraLater() }
                         if (save) { withContext(Dispatchers.IO) { snap!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }

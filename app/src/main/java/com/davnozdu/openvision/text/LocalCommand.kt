@@ -81,7 +81,8 @@ sealed interface LocalCommand {
         /** «Что на последнем снимке?»: about the picture that is in the gallery already. */
         fun last(phrase: String) = last.containsMatchIn(ModelAnswer.plain(phrase))
 
-        private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
+        // «Сделай ходу» is how the recogniser once heard «сделай фото»; nobody says that by itself.
+        private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^сделай ходу$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
 
         fun of(utterance: String): LocalCommand? {
             val (asked, fine) = fine(utterance)

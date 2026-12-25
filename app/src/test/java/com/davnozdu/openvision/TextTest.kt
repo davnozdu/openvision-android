@@ -204,6 +204,13 @@ class TextTest {
         assertEquals(VoiceCommand.LOUDER, volume("Плохо слышно"))
     }
 
+    @Test fun aPhotoIsKnownEvenWhenMisheard() {
+        assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай ходу."))
+        for (t in listOf("Сделай ход", "Ходу", "Сделай ходу конём")) assertNull(t, LocalCommand.of(t))
+        assertNull(LocalCommand.lens("Сделай ходу").second)
+        assertEquals(true, LocalCommand.lens("Сними это на телефон").second)
+    }
+
     @Test fun aFinePhotoIsAskedForByWord() {
         assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай фото"))
         for (t in listOf("Сделай качественное фото", "Сделай фото в хорошем качестве", "Сфотографируй в максимальном качестве")) assertEquals(t, LocalCommand.Photo(fine = true), LocalCommand.of(t))
