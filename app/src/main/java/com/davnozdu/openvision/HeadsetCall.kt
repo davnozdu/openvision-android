@@ -1,6 +1,8 @@
 package com.davnozdu.openvision
 
+import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
@@ -8,13 +10,14 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 
 /** Calls the phone's assistant the way a headset's button does. Gemini listens to nobody but the system, and the system opens it
  * over the lock screen too; but the microphone would then be the phone's. So the glasses' one is held open until the talk is over. */
-class HeadsetCall(context: Context) {
+class HeadsetCall(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private var silence: AudioTrack? = null
@@ -29,12 +32,25 @@ class HeadsetCall(context: Context) {
             quietSince = SystemClock.elapsedRealtime() + OPENING_MS
             main.removeCallbacks(watch); main.postDelayed(watch, 1000)
         } else Log.w(TAG, "no microphone of the glasses")
-        // One press: Android takes events with different times of its beginning for different presses.
+        val awake = context.getSystemService(PowerManager::class.java).isInteractive && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        Log.i(TAG, if (awake) "assistant opened" else "assistant called")
+        if (awake) open() else hold()
+    }
+
+    /** On an unlocked phone a held button opens a search instead of the assistant. */
+    private fun open() {
+        try {
+            context.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(GEMINI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: RuntimeException) { Log.w(TAG, "not opened", e) }
+    }
+
+    /** One press with one beginning. Android asks our own [GestureService] about each part and goes on by the answers, which come
+     * in any order if the parts are sent at once: the release then overtakes the hold, and the player starts instead. */
+    private fun hold() {
         val began = SystemClock.uptimeMillis()
         press(began, KeyEvent.ACTION_DOWN, 0, 0)
-        press(began, KeyEvent.ACTION_DOWN, 1, KeyEvent.FLAG_LONG_PRESS)
-        press(began, KeyEvent.ACTION_UP, 0, 0)
-        Log.i(TAG, "assistant called")
+        main.postDelayed({ press(began, KeyEvent.ACTION_DOWN, 1, KeyEvent.FLAG_LONG_PRESS) }, 200)
+        main.postDelayed({ press(began, KeyEvent.ACTION_UP, 0, 0) }, 400)
     }
 
     private fun press(began: Long, action: Int, repeat: Int, flags: Int) {
@@ -73,5 +89,5 @@ class HeadsetCall(context: Context) {
         return track
     }
 
-    private companion object { const val TAG = "HeadsetCall"; const val OPENING_MS = 5_000L; const val QUIET_MS = 4_000L }
+    private companion object { const val GEMINI = "com.google.android.googlequicksearchbox"; const val TAG = "HeadsetCall"; const val OPENING_MS = 5_000L; const val QUIET_MS = 4_000L }
 }
