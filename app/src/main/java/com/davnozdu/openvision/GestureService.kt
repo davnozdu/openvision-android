@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.media.session.MediaSessionManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
@@ -33,6 +34,9 @@ class GestureService : LifecycleService() {
     private var listening = false
     /** The release of a button goes where its press went. */
     private var taken = 0
+    private var onceAt = 0L
+    private var oncePlayed = false
+    private var passUntil = 0L
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = look()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = look()
@@ -75,7 +79,22 @@ class GestureService : LifecycleService() {
     /** true: the player does not get it. */
     private fun pressed(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return (event.keyCode == taken).also { if (it) taken = 0 }
+        val now = SystemClock.elapsedRealtime()
+        // Our own word to the player.
+        if (now < passUntil) return false
+        val once = event.keyCode in ONCE
+        if (once && headset.active) { taken = event.keyCode; headset.stop(); return true }
         val settings = Settings(this)
+        // Three unhurried taps come as one and two.
+        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && now - onceAt < SLOW_MS && Callee.of(settings.threeTaps) != Callee.PLAYER) {
+            Log.i(TAG, "one and two taps: ${settings.threeTaps}")
+            taken = event.keyCode
+            if (oncePlayed) { passUntil = now + 300; audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)) }
+            onceAt = 0
+            call(Callee.of(settings.threeTaps), if (oncePlayed) 350 else 0)
+            return true
+        }
+        if (once) { onceAt = now; oncePlayed = event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY }
         val callee = when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_NEXT -> Callee.of(settings.twoTaps)
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> Callee.of(settings.threeTaps)
@@ -84,19 +103,25 @@ class GestureService : LifecycleService() {
         Log.i(TAG, "${KeyEvent.keyCodeToString(event.keyCode)}: ${callee.id}")
         if (callee == Callee.PLAYER) return false
         taken = event.keyCode
-        if (event.repeatCount == 0) { if (callee == Callee.GEMINI) headset.start() else callee.call(this) }
+        if (event.repeatCount == 0) call(callee, 0)
         return true
+    }
+
+    private fun call(callee: Callee, after: Long) {
+        Handler(Looper.getMainLooper()).postDelayed({ if (callee == Callee.GEMINI) headset.start() else callee.call(this) }, after)
     }
 
     override fun onDestroy() {
         if (started) audio.unregisterAudioDeviceCallback(devices)
         if (listening) listen(false)
-        headset.stop()
+        headset.close()
         super.onDestroy()
     }
 
     companion object {
         private const val TAG = "GestureService"
+        private const val SLOW_MS = 1500L
+        private val ONCE = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
 
         fun allowed(context: Context) = context.checkSelfPermission("android.permission.SET_MEDIA_KEY_LISTENER") == PackageManager.PERMISSION_GRANTED
 
