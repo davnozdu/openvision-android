@@ -76,6 +76,8 @@ class Assistant(
     /** What the small model has understood and the owner has not confirmed yet. */
     private class Doubt(val phrase: String, val command: String, val done: Understood) { var askedAt = 0L }
     private var doubt: Doubt? = null
+    /** A command was carried out: there is nothing to talk about, and the microphone closes at once. */
+    private var fulfilled = false
     private var startedAt = System.currentTimeMillis()
     private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
@@ -149,6 +151,7 @@ class Assistant(
 
     fun show(photo: Photo) {
         interrupt()
+        fulfilled = false
         picture = photo
         speak("Вижу картинку. Что вы хотите о ней узнать?")
     }
@@ -281,7 +284,7 @@ class Assistant(
         val torch = asked.done.local as? LocalCommand.Torch
         if (!verdict.right && torch != null) Actions.torch(context, !torch.on)
         if (verdict.rest.isNotBlank()) handle(verdict.rest)
-        else if (verdict.right) speaker.chime().also { keepListening() }
+        else if (verdict.right) { fulfilled = true; run { speaker.chime() } }
         else speak("Поняла, больше так не сделаю. Скажите по-другому.")
         return true
     }
@@ -292,6 +295,7 @@ class Assistant(
 
     private fun handle(text: String) {
         doubt = null
+        fulfilled = false
         when (AssistantName.of(text)) {
             AssistantName.GEMINI -> { hand(Callee.GEMINI); return }
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
@@ -318,6 +322,8 @@ class Assistant(
     }
 
     private fun perform(text: String, understood: Understood) {
+        // After these two she waits for a question.
+        fulfilled = understood.voice != null && understood.voice != VoiceCommand.CAMERA_ON && understood.voice != VoiceCommand.NEW_CHAT
         when (understood.voice) {
             VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
@@ -336,7 +342,7 @@ class Assistant(
         line(true, text)
         val local = understood.local?.takeIf { possible(it) }
         run {
-            if (local != null && fulfil(local, text)) { Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            if (local != null && fulfil(local, text)) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
@@ -552,7 +558,9 @@ class Assistant(
             remember()
             speaker.awaitSilence()
             forgetHeard()
-            keepListening()
+            val over = fulfilled
+            fulfilled = false
+            if (doubt != null) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
         }
     }
 
@@ -644,11 +652,11 @@ class Assistant(
         cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
     }
 
-    private fun keepListening() {
+    private fun keepListening(seconds: Int = settings.followUpSeconds) {
         microphone(true)
         state.update { it.copy(stage = Stage.LISTENING) }
         window?.cancel()
-        window = scope.launch { delay(settings.followUpSeconds * 1000L); listenOrWait() }
+        window = scope.launch { delay(seconds * 1000L); listenOrWait() }
     }
 
     private fun listenOrWait() {
@@ -712,6 +720,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
     companion object {
         private const val TAG = "Assistant"
         private const val DOUBT_MS = 30_000L
+        /** For «да» or «нет»; without either the talk is over. */
+        private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L
         private const val MAX_HISTORY = 40
