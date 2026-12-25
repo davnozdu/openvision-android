@@ -223,6 +223,14 @@ class TextTest {
         for (t in listOf("Сделай снимок", "Последние новости", "Какой последний фильм Нолана", "Последний фотоаппарат Canon")) assertEquals(t, false, LocalCommand.last(t))
     }
 
+    @Test fun theSecondHalfIsNotLost() {
+        val photo = Understood(local = LocalCommand.Photo())
+        for (t in listOf("Сделай фото и отправь маме", "Сделай фото, а потом скажи время", "Сфотографируй и скажи, что на нём", "Включи фонарик и открой карты")) assertEquals(t, false, LocalCommand.whole(t, photo).known)
+        for (t in listOf("Сделай фото", "Сделай фото на память", "Ну и сделай фото", "А потом сделай фото")) assertEquals(t, true, LocalCommand.whole(t, photo).known)
+        val note = Understood(local = LocalCommand.TakeNote("купить хлеб и позвонить маме"))
+        assertEquals(note, LocalCommand.whole("Запиши купить хлеб и позвони маме", note))
+    }
+
     @Test fun orderIsKnownByItsFirstWord() {
         assertEquals("сделай фото", Order.of("Команда, сделай фото"))
         assertEquals("Включи фонарик.", Order.of("Рая, команда. Включи фонарик."))

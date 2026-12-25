@@ -347,12 +347,14 @@ class Assistant(
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
         val at = SystemClock.elapsedRealtime()
         val lessons = Lessons.items.value.orEmpty()
-        val known = Wording.understand(context, text, lessons)
+        val first = Wording.understand(context, text, lessons)
+        val known = LocalCommand.whole(text, first)
+        if (first.known && !known.known) { Log.i(TAG, "more than a command, for the AI"); perform(text, known); return }
         if (known.known || !settings.ownModel || !CommandModel.file(context).exists()) { perform(text, known); return }
         window?.cancel(); answer?.cancel()
         state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
         answer = scope.launch {
-            var understood = CommandModel.ask(context, text)?.let { ModelAnswer.read(it.text, text) } ?: Understood()
+            var understood = CommandModel.ask(context, text)?.let { LocalCommand.whole(text, ModelAnswer.read(it.text, text)) } ?: Understood()
             val name = Learned.name(understood)
             if (name != null) {
                 if (Learned.refused(lessons, text, name)) understood = Understood()

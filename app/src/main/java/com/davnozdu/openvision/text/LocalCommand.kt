@@ -62,6 +62,15 @@ sealed interface LocalCommand {
         /** «Сделай снимок и скажи, что это»: the picture is wanted at once, for the answer. */
         fun look(phrase: String) = look.containsMatchIn(ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" "))
 
+        private val more = Regex(" (?:и|а|потом|затем)(?: (?:и|а|потом|затем|еще|сразу|мне|после этого))* (?:скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|посмотри|найди|проверь|" +
+            "отправь|пошли|перешли|скинь|напиши|позвони|запиши|напомни|добавь|включи|выключи|поставь|открой|закрой|запусти|сделай|покажи|спроси|что|кто|как|какой|какая|какое|какие|сколько|где|куда|когда|почему|зачем|чей|чья)(?: |$)")
+
+        /** «Сделай фото и отправь маме»: one command is not all of it, and the rest must not be lost. What is dictated may hold anything. */
+        fun whole(phrase: String, understood: Understood): Understood = when (understood.local) {
+            is TakeNote, is Remind, is RemindAt, is Event, is Call -> understood
+            else -> if (understood.known && more.containsMatchIn(ModelAnswer.plain(phrase).split(' ').dropWhile { it in filler || it == "и" || it == "потом" }.joinToString(" "))) Understood() else understood
+        }
+
         private val last = Regex("(?:^| )последн[а-я]+ (?:снимок|снимк[а-я]+|фото|фотк[а-я]+|фотографи[а-я]+|кадр[а-я]*)(?: |$)")
 
         /** «Что на последнем снимке?»: about the picture that is in the gallery already. */
