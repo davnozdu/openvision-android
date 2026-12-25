@@ -2,6 +2,7 @@ package ochki;
 
 import android.graphics.ImageFormat;
 import android.hardware.camera2.params.OutputConfiguration;
+import android.hardware.camera2.params.SessionConfiguration;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
@@ -16,7 +17,9 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Stands between the app and the system's camera service. The phone's camera runs as usual, but into a bin;
@@ -112,6 +115,7 @@ public final class Hook {
 
         @Override public Object invoke(Object self, Method method, Object[] args) throws Throwable {
             switch (method.getName()) {
+                case "configureStreams": return configure(method, args);
                 case "createStream": case "finalizeOutputConfigurations": case "updateOutputConfiguration": {
                     Bin bin = null;
                     Object[] changed = args;
@@ -124,9 +128,7 @@ public final class Hook {
                     try { result = call(real, method, changed); } catch (Throwable t) { if (bin != null) bin.close(); throw t; }
                     if (bin != null) {
                         int id = result instanceof Integer ? (Integer) result : (Integer) args[0];
-                        Bin old; synchronized (bins) { old = bins.put(id, bin); }
-                        if (old != null) { feed.remove(old.original); old.close(); }
-                        feed.add(bin.original, bin.size);
+                        keep(id, bin);
                     }
                     return result;
                 }
@@ -141,6 +143,47 @@ public final class Hook {
                     finally { synchronized (bins) { for (Bin b : bins.values()) b.close(); bins.clear(); } }
                 default: return call(real, method, args);
             }
+        }
+
+        private void keep(int id, Bin bin) {
+            Bin old; synchronized (bins) { old = bins.put(id, bin); }
+            if (old != null) { feed.remove(old.original); old.close(); }
+            feed.add(bin.original, bin.size);
+        }
+
+        /** Android 17 sets up all the streams in one call. Its argument was made for this call only, so it may be changed. */
+        private Object configure(Method method, Object[] args) throws Throwable {
+            Object delta = args[0];
+            List<Bin> made = new ArrayList<>();
+            List<Bin> gone = new ArrayList<>();
+            try {
+                int[] deleted = (int[]) delta.getClass().getField("deletedStreamIds").get(delta);
+                if (deleted != null) for (int id : deleted) {
+                    Bin bin; synchronized (bins) { bin = bins.remove(id); }
+                    if (bin != null) { feed.remove(bin.original); gone.add(bin); }
+                }
+                SessionConfiguration session = (SessionConfiguration) delta.getClass().getField("sessionConfigurationDelta").get(delta);
+                List<OutputConfiguration> outputs = new ArrayList<>(session.getOutputConfigurations());
+                for (int i = 0; i < outputs.size(); i++) {
+                    Bin bin = Bin.instead(outputs.get(i), feed);
+                    made.add(bin);
+                    if (bin != null) outputs.set(i, bin.configuration);
+                }
+                Field field = SessionConfiguration.class.getDeclaredField("mOutputConfigurations");
+                field.setAccessible(true);
+                field.set(session, outputs);
+            } catch (Exception e) {
+                Log.e(TAG, "streams left alone", e);
+                for (Bin b : made) if (b != null) b.close();
+                made.clear();
+            }
+            Object result;
+            try { result = call(real, method, args); }
+            catch (Throwable t) { Log.e(TAG, "streams refused", t); for (Bin b : made) if (b != null) b.close(); throw t; }
+            finally { for (Bin b : gone) b.close(); }
+            int[] ids = (int[]) result.getClass().getField("outputStreamIds").get(result);
+            for (int i = 0; i < made.size(); i++) if (made.get(i) != null) keep(ids[i], made.get(i));
+            return result;
         }
     }
 
