@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -19,6 +20,20 @@ import kotlin.math.max
 class Photo(private val source: ImageDecoder.Source, private val original: ByteArray?, private val mime: String) {
     /** All of it, turned upright. */
     fun upright(): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, _, _ -> decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+
+    /** The middle of the picture alone, 1/[factor] of its width and height, in its own full detail. */
+    fun closer(factor: Float): Photo {
+        if (factor <= 1f) return this
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val w = (info.size.width / factor).toInt(); val h = (info.size.height / factor).toInt()
+            val x = (info.size.width - w) / 2; val y = (info.size.height - h) / 2
+            decoder.crop = Rect(x, y, x + w, y + h)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val jpeg = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+        bitmap.recycle()
+        return of(jpeg, "image/jpeg")
+    }
 
     fun forModel(detailed: Boolean): ByteArray {
         val side = if (detailed) DETAILED_SIDE else MAX_SIDE

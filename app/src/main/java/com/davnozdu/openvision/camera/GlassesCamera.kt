@@ -24,6 +24,10 @@ import com.meta.wearable.dat.core.session.DeviceSession
 import com.meta.wearable.dat.core.session.DeviceSessionState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
+import com.meta.wearable.dat.inputs.addInputs
+import com.meta.wearable.dat.inputs.types.InputEvent
+import com.meta.wearable.dat.inputs.types.InputSource
+import com.meta.wearable.dat.inputs.types.InputsConfiguration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -38,8 +42,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.ByteOrder
 
 /** The frame's bytes; its own buffer is reused by the SDK. */
@@ -53,12 +59,17 @@ class GlassesCamera(
     private var frameRate: Int = 2,
     /** 1080×1920 at 24 frames when there is Wi-Fi: more than the SDK offers, the glasses manage no more frames of this size. */
     private val large: Boolean = false,
+    /** The lens sees much wider than the eye attends: a full photo keeps only the middle, 1/[closer] of each side. The glasses have no zoom of their own. */
+    private val closer: Float = 1f,
+    /** Presses of the camera button and touches of the temple, when Meta lets this app have them. */
+    private val onInput: ((InputEvent) -> Unit)? = null,
 ) : CameraSource {
     private val lock = Mutex()
     private var session: DeviceSession? = null
     private var camera: Camera? = null
     private var watch: Job? = null
     private var recording: Job? = null
+    private var inputs: Job? = null
     /** Sound of the glasses' own microphones along with the video; only while recording. */
     private var codec: AudioCodec? = null
     @Volatile private var lastError: String? = null
@@ -168,7 +179,8 @@ class GlassesCamera(
                 data?.let {
                     Log.i(TAG, "full photo: ${it.imageData.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms, ${if (fast) "Wi-Fi" else "Bluetooth"}")
                     val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
-                    Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
+                    val whole = Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
+                    withContext(Dispatchers.Default) { try { whole.closer(closer) } catch (e: IOException) { Log.w(TAG, "photo stays whole", e); whole } }
                 }
             }
         } finally { dropCamera(); link?.close() }
@@ -267,7 +279,21 @@ class GlassesCamera(
             current.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
         }
         if (state != DeviceSessionState.STARTED) { close(); throw CameraException("Очки не ответили, наденьте их и попробуйте снова" + reason(lastError)) }
+        if (onInput != null) listen(current, onInput)
         return current
+    }
+
+    /** An experiment of Meta's: everything else goes on without it. */
+    private fun listen(session: DeviceSession, onInput: (InputEvent) -> Unit) {
+        session.addInputs(InputsConfiguration(setOf(InputSource.CAPTOUCH, InputSource.CAPTURE_BUTTON), false)).fold(
+            onSuccess = { added ->
+                inputs = scope.launch {
+                    launch { added.state.collect { Log.i(TAG, "touches: $it") } }
+                    launch { added.errors.collect { Log.w(TAG, "touches: $it") } }
+                    added.events.collect { Log.i(TAG, "touch: $it"); onInput(it) }
+                }
+            },
+            onFailure = { error, _ -> Log.w(TAG, "no touches: ${error.description}") })
     }
 
     /** A stopped camera cannot be started again; the session takes a new one only after the old one is removed. */
@@ -297,6 +323,7 @@ class GlassesCamera(
 
     override fun close() {
         watch?.cancel(); watch = null
+        inputs?.cancel(); inputs = null
         camera?.stop(); camera = null
         session?.stop(); session = null
     }

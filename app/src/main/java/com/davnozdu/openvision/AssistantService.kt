@@ -95,7 +95,7 @@ class AssistantService : LifecycleService() {
             val voice = Speaker(lifecycleScope, models).also { speaker = it }
             voice.voice = settings.voice
             voice.speed = settings.speedPercent / 100f
-            val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope, large = settings.sharpVideo) else PhoneCamera(this@AssistantService, this@AssistantService)
+            val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope, large = settings.sharpVideo, closer = settings.photoCloser) else PhoneCamera(this@AssistantService, this@AssistantService)
             val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { allLanguages = it; listener?.translate(it) }, ::microphone).also { assistant = it }
             // A tap on the touchpad arrives as the headset's play/pause button.
             buttons = MediaSession(this@AssistantService, "buttons").apply {

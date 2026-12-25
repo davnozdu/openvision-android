@@ -23,6 +23,8 @@ import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Device
 import com.meta.wearable.dat.core.types.DonState
 import com.meta.wearable.dat.core.types.LinkState
+import com.meta.wearable.dat.inputs.types.CapturePressType
+import com.meta.wearable.dat.inputs.types.InputEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -139,7 +141,7 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true).also { camera = it }
+        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true, closer = Settings(this).photoCloser, onInput = ::pressed).also { camera = it }
         out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         try {
             glasses.openVideo(::pass)
@@ -177,6 +179,11 @@ class FeedService : LifecycleService() {
             to.writeInt(data.size); to.writeInt(flags or (zoom - 1 shl 8)); to.writeInt(width); to.writeInt(height)
             to.writeLong(time); to.write(data); to.flush()
         }
+    }
+
+    /** The camera button of the glasses does the same as the one in the notification. */
+    private fun pressed(event: InputEvent) {
+        if (event is InputEvent.Capture && event.pressType == CapturePressType.SHORT_PRESS && !still && taking?.isActive != true) takePhoto()
     }
 
     /** Live video has 2 megapixels, a photo 12: with it the AI reads what the video blurs. Shown for a while, then the video goes on. */
