@@ -2,8 +2,6 @@ package com.davnozdu.openvision.text
 
 import org.json.JSONException
 import org.json.JSONObject
-import java.time.LocalTime
-import java.time.format.DateTimeParseException
 
 /** What a phrase asks for, when that can be done on the phone. */
 data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? = null) {
@@ -40,7 +38,8 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
             is LocalCommand.Media -> "музыка: " + local.action
             is LocalCommand.Volume -> "громкость ${local.percent} %"
             is LocalCommand.TakeNote -> "записать заметку: ${local.text}"
-            is LocalCommand.Alarm -> "будильник на ${local.time}" + if (local.days.isEmpty()) "" else ", дни: " + local.days.joinToString()
+            is LocalCommand.Alarm -> "будильник на ${local.time}" + if (local.days.isEmpty()) "" else ", по дням: " + local.days.joinToString()
+            is LocalCommand.Event -> "в календарь " + listOf("сегодня", "завтра", "послезавтра")[local.day] + " в ${local.time} на ${local.minutes} мин: ${local.title}"
             is LocalCommand.OpenApp -> "открыть приложение: ${local.app}"
             null -> "не команда"
         }
@@ -52,67 +51,64 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
 object ModelAnswer {
     /** [system] is the same text the model was trained with, to the letter: assets/command_model.txt. */
     fun prompt(system: String, phrase: String) =
-        "<start_of_turn>developer\n$system<end_of_turn>\n<start_of_turn>user\n${plain(phrase)}<end_of_turn>\n<start_of_turn>model\n"
+        "<start_of_turn>developer\n$system<end_of_turn>\n<start_of_turn>user\n${Slots.bare(phrase)}<end_of_turn>\n<start_of_turn>model\n"
 
     fun plain(phrase: String) = Regex("[а-яa-z0-9:]+").findAll(phrase.lowercase().replace('ё', 'е')).joinToString(" ") { it.value }
 
+    /** From the model comes what is wanted. Times, names and texts it copies badly, so those are taken from the phrase itself. */
     fun read(answer: String, phrase: String): Understood {
+        // The engine stops at the name when the rest is not needed.
+        Regex("<start_function_call>call:([a-z_]+)\\{").matchEntire(answer.trim())?.let { return Understood(local = particular(it.groupValues[1], phrase)) }
         val m = Regex("<start_function_call>call:([a-z_]+)(\\{[^{}]*\\})<end_function_call>").matchEntire(answer.trim()) ?: return Understood()
         val args = try { JSONObject(m.groupValues[2]) } catch (_: JSONException) { return Understood() }
         fun text(name: String) = args.optString(name).trim()
-        val day = args.optInt("day_offset", 0)
         fun known(command: LocalCommand?) = Understood(local = command)
+        if (about[text("action").ifEmpty { text("query") }]?.containsMatchIn(plain(phrase)) == false) return Understood()
         return when (m.groupValues[1]) {
-            "device_control" -> when (val action = text("action")) {
-                "take_photo" -> known(LocalCommand.Photo(LocalCommand.lens(phrase).second))
-                "record_video_start" -> Understood(VoiceCommand.RECORD)
-                "record_video_stop" -> Understood(VoiceCommand.RECORD_STOP)
-                "translator_on" -> Understood(VoiceCommand.TRANSLATOR_ON)
-                "translator_off" -> Understood(VoiceCommand.TRANSLATOR_OFF)
-                "meeting_on" -> Understood(VoiceCommand.MEETING_ON)
-                "meeting_off" -> Understood(VoiceCommand.MEETING_OFF)
-                "volume_up" -> Understood(VoiceCommand.LOUDER)
-                "volume_down" -> Understood(VoiceCommand.QUIETER)
-                "stop" -> Understood(VoiceCommand.STOP)
-                "flashlight_on", "flashlight_off" -> known(LocalCommand.Torch(action.endsWith("on")))
-                "media_play", "media_pause", "media_next", "media_prev" -> known(LocalCommand.Media(action.removePrefix("media_")))
-                "set_volume" -> known(args.optInt("value", -1).takeIf { it in 0..100 }?.let { LocalCommand.Volume(it) })
-                else -> Understood()
+            "device_control" -> {
+                val action = text("action")
+                val turnsOn = when { action.endsWith("_on") || action.endsWith("_start") || action == "media_play" -> true; action.endsWith("_off") || action.endsWith("_stop") || action == "media_pause" -> false; else -> null }
+                if (!Slots.agrees(phrase, turnsOn)) return Understood()
+                when (action) {
+                    "take_photo" -> known(LocalCommand.Photo(LocalCommand.lens(phrase).second))
+                    "record_video_start" -> Understood(VoiceCommand.RECORD)
+                    "record_video_stop" -> Understood(VoiceCommand.RECORD_STOP)
+                    "translator_on" -> Understood(VoiceCommand.TRANSLATOR_ON)
+                    "translator_off" -> Understood(VoiceCommand.TRANSLATOR_OFF)
+                    "meeting_on" -> Understood(VoiceCommand.MEETING_ON)
+                    "meeting_off" -> Understood(VoiceCommand.MEETING_OFF)
+                    "volume_up" -> Understood(VoiceCommand.LOUDER)
+                    "volume_down" -> Understood(VoiceCommand.QUIETER)
+                    "stop" -> Understood(VoiceCommand.STOP)
+                    "flashlight_on", "flashlight_off" -> known(LocalCommand.Torch(action.endsWith("on")))
+                    "media_play", "media_pause", "media_next", "media_prev" -> known(LocalCommand.Media(action.removePrefix("media_")))
+                    "set_volume" -> known(args.optInt("value", -1).takeIf { it in 0..100 && "$it" in Slots.figures(plain(phrase)).split(' ') }?.let { LocalCommand.Volume(it) })
+                    else -> Understood()
+                }
             }
             "device_info" -> known(when (text("query")) { "time" -> LocalCommand.Time; "date" -> LocalCommand.Date; "battery" -> LocalCommand.Battery; "location" -> LocalCommand.Place; else -> null })
-            "read_calendar" -> known(if (day in 0..2 && args.optInt("days", 1) == 1) LocalCommand.Calendar(day) else null)
+            "read_calendar" -> known(if (args.optInt("days", 1) == 1) Slots.day(phrase, args.optInt("day_offset", 0))?.let { LocalCommand.Calendar(it) } else null)
             "recent_calls" -> known(if (args.optBoolean("missed_only")) LocalCommand.MissedCalls else null)
             "read_messages" -> known(if (text("source") == "sms" && args.optBoolean("unread_only") && !args.has("from")) LocalCommand.NewMessages else null)
-            "set_timer" -> {
-                val seconds = args.optInt("minutes", 0) * 60 + args.optInt("seconds", 0)
-                known(if (seconds > 0 && seconds % 60 == 0) minutes(seconds / 60)?.let { LocalCommand.Remind(it, "Время вышло" + if (args.has("label")) ": " + text("label") else "") } else null)
-            }
-            "set_reminder" -> known(said(text("text"), phrase)?.let { what ->
-                if (args.has("in_minutes")) minutes(args.optInt("in_minutes"))?.let { LocalCommand.Remind(it, what) }
-                else time(text("time"))?.takeIf { day in 0..2 }?.let { LocalCommand.RemindAt(day, it, what) }
-            })
-            "add_note" -> known(said(text("text"), phrase)?.let { LocalCommand.TakeNote(it) })
-            "set_alarm" -> known(time(text("time"))?.let { at ->
-                val days = args.optJSONArray("days")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
-                LocalCommand.Alarm(at, days).takeIf { days.all { it in LocalCommand.WEEK } }
-            })
-            "open_app" -> known(text("app").takeIf { it.isNotEmpty() }?.let { LocalCommand.OpenApp(it) })
-            // Whom exactly, the contacts decide; an invented name must not ring anybody.
-            "call_contact" -> known(if (args.has("number")) null else said(text("name"), phrase)?.let { name ->
-                val type = when (text("phone_type")) { "" -> ""; "work" -> " рабочий"; "home" -> " домашний"; "mobile" -> " мобильный"; "cz" -> " чехия"; "ru" -> " россия"; else -> return Understood() }
-                LocalCommand.Call("позвони $name$type")
-            })
-            else -> Understood()
+            else -> known(particular(m.groupValues[1], phrase))
         }
     }
 
-    private fun time(word: String) = try { LocalTime.parse(word) } catch (_: DateTimeParseException) { null }
-    private fun minutes(n: Int) = n.takeIf { it in 1..24 * 60 }
+    /** Of these it is too often mistaken: the subject itself must have been named. */
+    private val about: Map<String, Regex> = listOf("time" to "врем|час", "date" to "числ|дат|день", "location" to "где (я|мы)( |$)|адрес|улиц|нахо", "battery" to "заряд|батаре|аккумул|процент|разряд",
+        "flashlight_on" to "фонар|свет|темно", "flashlight_off" to "фонар|свет", "media_play" to "(^| )(вкл|продолж|игра|запус|постав|воспр)", "media_pause" to "музык|песн|трек|плеер|пауз|мелоди|спотиф",
+        "media_next" to "след|дальше|друг|перекл", "media_prev" to "пред|прошл|назад|верн", "translator_on" to "перевод", "translator_off" to "перевод",
+        "meeting_on" to "конспект|встреч|разговор|записывай", "meeting_off" to "конспект|встреч").associate { it.first to Regex(it.second) }
 
-    /** Words of the owner, not of the model: each must have been in the phrase, though its ending may differ. */
-    private fun said(text: String, phrase: String): String? {
-        val words = plain(text).split(' ').filter { it.isNotEmpty() }
-        val heard = plain(phrase).split(' ')
-        return if (words.isNotEmpty() && words.all { w -> heard.any { Matcher.same(it, w) } }) words.joinToString(" ") else null
+    private fun particular(name: String, phrase: String): LocalCommand? = when (name) {
+        "set_timer" -> Slots.timer(phrase)
+        "set_reminder" -> Slots.remind(phrase)
+        "add_note" -> Slots.note(phrase)
+        "set_alarm" -> Slots.alarm(phrase)
+        "add_calendar_event" -> Slots.event(phrase)
+        "open_app" -> Slots.app(phrase)?.let { LocalCommand.OpenApp(it) }
+        // Whom exactly, the contacts decide, and every word must have its place there.
+        "call_contact" -> Slots.call(phrase)?.let { LocalCommand.Call(it) }
+        else -> null
     }
 }

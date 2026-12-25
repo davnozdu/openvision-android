@@ -33,6 +33,9 @@ object Actions {
     }
 
     fun alarm(context: Context, alarm: LocalCommand.Alarm): String? {
+        // The clock takes no date: it rings at the next such time, and that must be the day that was said.
+        val today = java.time.LocalTime.now() < alarm.time
+        if (alarm.day != null && alarm.day != (if (today) 0 else 1)) return null
         val days = ArrayList(alarm.days.map { LocalCommand.WEEK.indexOf(it) + 1 })
         val intent = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, alarm.time.hour).putExtra(AlarmClock.EXTRA_MINUTES, alarm.time.minute)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true).also { if (days.isNotEmpty()) it.putExtra(AlarmClock.EXTRA_DAYS, days) }

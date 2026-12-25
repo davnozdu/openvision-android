@@ -5,10 +5,13 @@ import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.Aloud
 import com.davnozdu.openvision.text.BargeIn
+import com.davnozdu.openvision.text.Learned
+import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Understood
+import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import org.junit.Assert.assertEquals
@@ -115,16 +118,77 @@ class TextTest {
         assertEquals(Understood(local = LocalCommand.Photo()), read("device_control{\"action\":\"take_photo\"}", "Щёлкни-ка нас"))
         assertEquals(Understood(local = LocalCommand.Photo(true)), read("device_control{\"action\":\"take_photo\"}", "Щёлкни-ка нас на телефон"))
         assertEquals(Understood(VoiceCommand.RECORD), read("device_control{\"action\":\"record_video_start\"}", "Снимай всё, что происходит"))
-        assertEquals(Understood(local = LocalCommand.Call("позвони мама чехия")), read("call_contact{\"name\":\"Мама\",\"phone_type\":\"cz\"}", "Набери-ка маму в Чехии"))
-        assertEquals(Understood(local = LocalCommand.Remind(20, "выключить суп")), read("set_reminder{\"text\":\"выключить суп\",\"in_minutes\":20}", "Минут через двадцать напомни суп выключить"))
+        assertEquals(Understood(local = LocalCommand.Call("набери маму чехия")), read("call_contact{\"name\":\"Мама\",\"phone_type\":\"cz\"}", "Набери-ка маму в Чехии"))
+        assertEquals(Understood(local = LocalCommand.Remind(20, "суп выключить")), read("set_reminder{\"text\":\"выключить суп\",\"in_minutes\":20}", "Минут через двадцать напомни суп выключить"))
         assertEquals(Understood(local = LocalCommand.RemindAt(1, java.time.LocalTime.of(9, 0), "позвонить врачу")),
             read("set_reminder{\"text\":\"позвонить врачу\",\"day_offset\":1,\"time\":\"09:00\"}", "Напомни завтра в девять позвонить врачу"))
         assertEquals(Understood(local = LocalCommand.Calendar(1)), read("read_calendar{\"day_offset\":1,\"days\":1}", "Чем я занят завтра"))
-        assertEquals(Understood(local = LocalCommand.Alarm(java.time.LocalTime.of(6, 45), listOf("mon", "tue"))), read("set_alarm{\"time\":\"06:45\",\"days\":[\"mon\",\"tue\"]}", "Будильник"))
-        for (bad in listOf("device_control{}", "device_control{\"action\":\"wifi_off\"}", "call_contact{}", "call_contact{\"name\":\"Папа\"}", "call_contact{\"number\":\"112\"}", "set_timer{\"minutes\":0}",
+        assertEquals(Understood(local = LocalCommand.Alarm(java.time.LocalTime.of(6, 45), listOf("mon", "tue"))), read("set_alarm{\"time\":\"06:45\",\"days\":[\"mon\",\"tue\"]}", "Будильник по понедельникам и вторникам на 6 45"))
+        for (bad in listOf("device_control{}", "device_control{\"action\":\"wifi_off\"}", "set_timer{\"minutes\":0}",
             "set_timer{\"minutes\":\"много\"}", "read_calendar{\"day_offset\":5}", "set_alarm{\"time\":\"25:00\"}", "set_reminder{\"text\":\"маме\"}", "fly{\"name\":\"Мама\"}", "device_info{", "device_control{\"action\":\"stop\"}} {"))
             assertEquals(bad, false, read(bad, "Позвони маме завтра").known)
         assertEquals(false, ModelAnswer.read("Не команда.", "Позвони маме").known)
+        // A name or a number of its own making is not used at all.
+        assertEquals(LocalCommand.Call("позвони маме"), read("call_contact{\"number\":\"112\"}", "Позвони маме").local)
+    }
+
+    /** The model of 270 million weights says «half past eight» for «полвосьмого» and «Политель» for «Полине»: only its choice of the command counts. */
+    @Test fun particularsComeFromThePhrase() {
+        fun read(name: String, phrase: String) = ModelAnswer.read("<start_function_call>call:$name{", phrase).local
+        fun at(h: Int, m: Int) = java.time.LocalTime.of(h, m)
+        assertEquals(LocalCommand.Alarm(at(7, 30), emptyList(), 1), read("set_alarm", "Разбуди меня завтра в полвосьмого"))
+        assertEquals(LocalCommand.Alarm(at(11, 45), emptyList()), read("set_alarm", "Можешь завести? Заведи будильник на без пятнадцати двенадцать".substringAfter("? ")))
+        assertEquals(LocalCommand.Alarm(at(8, 30), LocalCommand.WEEK), read("set_alarm", "Заведи будильник на каждый день на полдевятого"))
+        assertEquals(LocalCommand.Alarm(at(6, 45), listOf("mon", "tue", "wed", "thu", "fri")), read("set_alarm", "Будильник по будням на шесть сорок пять"))
+        assertEquals(LocalCommand.RemindAt(0, at(21, 5), "оплатить парковку"), read("set_reminder", "Создай напоминание оплатить парковку на сегодня в девять вечера ноль пять"))
+        assertEquals(LocalCommand.Remind(60, "стирку"), read("set_reminder", "Через час напомни про стирку"))
+        assertEquals(LocalCommand.Remind(10, "Время вышло"), read("set_timer", "Засеки десять минут для пасты"))
+        assertEquals(LocalCommand.Remind(30, "Время вышло"), read("set_timer", "Запусти таймер на пол часа"))
+        assertEquals(LocalCommand.Event(1, at(19, 0), 90, "ужин в ресторане"), read("add_calendar_event", "Добавь в календарь ужин в ресторане завтра в семь вечера на полтора часа"))
+        assertEquals(LocalCommand.Event(2, at(13, 0), 60, "обед с андреем"), LocalCommand.of("Добавь в календарь обед с Андреем послезавтра в час дня"))
+        assertEquals(LocalCommand.TakeNote("купить два кабеля"), LocalCommand.of("Запиши заметку купить два кабеля"))
+        assertEquals(LocalCommand.Call("позвони полине"), read("call_contact", "Слушай, позвони-ка Полине, пожалуйста"))
+        assertEquals(LocalCommand.OpenApp("maps"), LocalCommand.of("Открой навигатор"))
+        assertEquals(LocalCommand.Torch(false), LocalCommand.of("Погаси фонарь на телефоне"))
+        assertEquals(LocalCommand.Torch(true), LocalCommand.of("Посвети мне под ноги"))
+        assertEquals(LocalCommand.Media("next"), LocalCommand.of("Переключи на следующую песню"))
+        assertEquals(LocalCommand.Media("pause"), LocalCommand.of("Поставь музыку на паузу"))
+        for (phrase in listOf("Не звони маме", "Щёлкни нас с женой", "Позвони 112")) assertNull(phrase, read("call_contact", phrase))
+        for ((name, phrase) in listOf("set_alarm" to "Поставь будильник", "set_alarm" to "Будильник на пять дваддцать", "set_reminder" to "Напомни через неделю позвонить врачу", "set_reminder" to "Напомни столицу Австралии",
+            "set_reminder" to "Напомни в пятницу в семь позвонить", "set_timer" to "Засеки 45 секунд", "add_calendar_event" to "Добавь в календарь ужин завтра", "add_calendar_event" to "Добавь в календарь отпуск 5 января в 10",
+            "open_app" to "Запечатли этот момент")) assertNull(phrase, read(name, phrase))
+        for ((action, phrase) in listOf("media_play" to "Не включай музыку", "flashlight_on" to "Погаси фонарь", "translator_on" to "Больше не надо переводить", "media_play" to "Переключи песню"))
+            assertEquals(phrase, false, ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"$action\"}<end_function_call>", phrase).known)
+        assertEquals(false, ModelAnswer.read("<start_function_call>call:device_info{\"query\":\"time\"}<end_function_call>", "Чем я занят завтра").known)
+    }
+
+    @Test fun simpleCommandIsLearntAfterThreeConfirmations() {
+        val torch = Understood(local = LocalCommand.Torch(true))
+        val name = Learned.name(torch)!!
+        var all = emptyList<Lesson>()
+        for (i in 1..3) { assertNull(Learned.find(all, "Посвети мне под ноги")); all = Learned.agree(all, "Посвети мне под ноги, пожалуйста", name) }
+        assertEquals(1, all.size)
+        assertEquals(torch, Learned.find(all, "Рая, посвети под ноги"))
+        assertNull(Learned.find(all, "Посвети под стол"))
+        all = Learned.refuse(all, "Посвети под ноги", name)
+        assertNull(Learned.find(all, "Посвети под ноги"))
+        assertTrue(Learned.refused(all, "Посвети мне под ноги", name))
+        assertEquals(false, Learned.alike("Включи свет", "Выключи свет"))
+        assertEquals(false, Learned.alike("Громкость двадцать", "Громкость тридцать"))
+        for ((_, title) in Learned.choice) assertTrue(title.isNotEmpty())
+        for (n in Learned.choice.map { it.first } + "VOLUME 40" + "APP maps") assertEquals(n, Learned.name(Learned.command(n)!!))
+        // Different every time: nothing to learn.
+        for (c in listOf(LocalCommand.Call("позвони маме"), LocalCommand.TakeNote("хлеб"), LocalCommand.Remind(5, "суп"))) assertNull(Learned.name(Understood(local = c)))
+        assertNull(Learned.name(Understood(VoiceCommand.STOP)))
+    }
+
+    @Test fun answerToIsItRight() {
+        assertEquals(Verdict(true, ""), Verdict.of("Да, всё верно."))
+        assertEquals(Verdict(false, ""), Verdict.of("Нет, не то"))
+        assertEquals(Verdict(false, ""), Verdict.of("Не так"))
+        assertEquals(Verdict(false, "выключи фонарик"), Verdict.of("Нет, выключи фонарик"))
+        assertEquals(Verdict(true, "а какая погода?"), Verdict.of("Да, а какая погода?"))
+        for (t in listOf("Не включай музыку", "Какая погода?", "Дай пять")) assertNull(t, Verdict.of(t))
     }
 
     /** Phrases that are not among the examples: a command may be missed, but never mistaken. */

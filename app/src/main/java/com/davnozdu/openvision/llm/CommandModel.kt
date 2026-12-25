@@ -24,8 +24,10 @@ object CommandModel {
     data class Reply(val text: String, val millis: Long)
 
     private const val TAG = "Commands"
-    /** More would cost more than it saves: the cloud answers in a second or two. */
-    private const val PATIENCE = 700
+    /** She answers in a tenth of a second. More would cost more than it saves: the cloud answers in a second or two. */
+    private const val PATIENCE = 400
+    /** The first time she reads the whole list of the commands. */
+    private const val WARMING = 5000
     private const val MOST_TOKENS = 96
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "commands") }.asCoroutineDispatcher()
     private var handle = 0L
@@ -50,21 +52,21 @@ object CommandModel {
     suspend fun remove(context: Context) = withContext(thread) { shut(); file(context).delete() }
 
     /** Null when there is no model, or it failed or was too slow. */
-    suspend fun ask(context: Context, phrase: String): Reply? = withContext(thread) {
+    suspend fun ask(context: Context, phrase: String, patience: Int = PATIENCE): Reply? = withContext(thread) {
         try {
             if (!open(context)) return@withContext null
             if (system.isEmpty()) system = context.assets.open("command_model.txt").bufferedReader().use { it.readText() }
             val began = System.nanoTime()
-            val text = NativeCommands.nativeAsk(handle, ModelAnswer.prompt(system, phrase).toByteArray(), MOST_TOKENS, PATIENCE)?.decodeToString()?.trim()
+            val text = NativeCommands.nativeAsk(handle, ModelAnswer.prompt(system, phrase).toByteArray(), MOST_TOKENS, patience)?.decodeToString()?.trim()
             val millis = (System.nanoTime() - began) / 1_000_000
             Log.i(TAG, if (text == null) "no answer in $millis ms" else "answered in $millis ms")
-            text?.let { Reply(it, millis) }
+            text?.let { Reply(it.ifEmpty { "Не команда." }, millis) }
         } catch (e: CancellationException) { throw e
         } catch (e: LinkageError) { Log.w(TAG, "no engine", e); null }
     }
 
     /** Loads the model before the first phrase. */
-    suspend fun warm(context: Context) { ask(context, "привет") }
+    suspend fun warm(context: Context) { ask(context, "привет", WARMING) }
 
     /** The memory is given back when the assistant is turned off. */
     fun release() = thread.executor.execute(::shut)

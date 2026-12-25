@@ -23,8 +23,9 @@ sealed interface LocalCommand {
     data class Media(val action: String) : LocalCommand
     data class Volume(val percent: Int) : LocalCommand
     data class TakeNote(val text: String) : LocalCommand
-    /** [days] by [WEEK]; none for a single time. */
-    data class Alarm(val time: java.time.LocalTime, val days: List<String>) : LocalCommand
+    /** [days] by [WEEK]; none for a single time. [day]: from today, when it was said. */
+    data class Alarm(val time: java.time.LocalTime, val days: List<String>, val day: Int? = null) : LocalCommand
+    data class Event(val day: Int, val time: java.time.LocalTime, val minutes: Int, val title: String) : LocalCommand
     /** By the names of the small model: maps, telegram… */
     data class OpenApp(val app: String) : LocalCommand
 
@@ -60,14 +61,29 @@ sealed interface LocalCommand {
                 Regex("^где я( нахожусь)?$|^(какой|назови) (это |мой )?адрес$|^на какой я улице$").matches(text) -> Place
                 Regex("^(кто( мне)? звонил|(есть |какие |прочитай |покажи )?пропущенные( звонки| вызовы)?)$").matches(text) -> MissedCalls
                 Regex("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
-                Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$").matches(text) ->
+                Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$|^чем я занят (сегодня|завтра|послезавтра)$").matches(text) ->
                     Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
-                Regex("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)$").matches(text) -> Torch(text.startsWith("включи") || text.startsWith("зажги"))
+                Regex("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)( на телефоне)?$|^посвети( под ноги)?$").matches(text) -> Torch(Regex("^(включи|зажги|посвети)").containsMatchIn(text))
+                Regex("^((включи|поставь|переключи|верни)( на)? )?(следующ|предыдущ)[а-я]+ (трек|песн[юя]|композици[юя])$").matches(text) -> Media(if ("следующ" in text) "next" else "prev")
+                Regex("^(поставь )?(музыку )?(на )?паузу?$").matches(text) -> Media("pause")
                 Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
                 else -> {
                     timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }
-                    remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } }
+                    remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } } ?: particular(utterance)
                 }
+            }
+        }
+
+        /** What is different every time: the order is plain, and the rest of the phrase is its particulars. */
+        private fun particular(utterance: String): LocalCommand? {
+            val text = Slots.trimmed(utterance)
+            return when {
+                Regex("^(добавь|запиши|внеси|поставь|создай|занеси|запланируй) .*календар").containsMatchIn(text) -> Slots.event(utterance)
+                Regex("^(напомни|(поставь|создай|сделай|добавь) (мне )?напоминание) ").containsMatchIn(text) -> Slots.remind(utterance)
+                Regex("^((поставь|заведи|установи) )?будильник |^разбуди ").containsMatchIn(text) -> Slots.alarm(utterance)
+                Regex("^(запиши|создай|сделай|добавь) (мне |себе )?(в )?(новую )?(заметк[уи]|блокнот) |^(запиши|пометь|отметь) себе ").containsMatchIn(text) -> Slots.note(utterance)
+                Regex("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) -> Slots.app(text)?.let { OpenApp(it) }
+                else -> null
             }
         }
 

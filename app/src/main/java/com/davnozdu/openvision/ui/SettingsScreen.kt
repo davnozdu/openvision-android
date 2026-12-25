@@ -62,12 +62,15 @@ import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.GestureService
 import com.davnozdu.openvision.History
+import com.davnozdu.openvision.Lessons
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.SignInService
 import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.Updates
 import com.davnozdu.openvision.llm.ChatGptPlan
 import com.davnozdu.openvision.llm.CommandModel
+import com.davnozdu.openvision.text.Learned
+import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Wording
 import com.davnozdu.openvision.speech.NativeTts
@@ -383,7 +386,8 @@ private fun QuickCommands(settings: Settings) {
     OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Фраза, например «щёлкни нас»") }, shape = RoundedCornerShape(16.dp), singleLine = true)
     Button({
         scope.launch {
-            val first = Wording.understand(context, phrase)
+            val first = Wording.understand(context, phrase, Lessons.load(context))
+            CommandModel.warm(context)
             val reply = CommandModel.ask(context, phrase)
             val second = reply?.let { ModelAnswer.read(it.text, phrase) }
             found = listOfNotNull(
@@ -395,6 +399,40 @@ private fun QuickCommands(settings: Settings) {
     }, Modifier.fillMaxWidth(), enabled = phrase.isNotBlank() && !busy) { Text("Проверить") }
     found.forEach { Text(it, Modifier.padding(horizontal = 4.dp)) }
     Note("Проверка только показывает, что поняла «Рая». Ничего не выполняется, никому не звонит.")
+    Taught(settings, phrase)
+}
+
+/** The phrases that she has learnt or is learning. */
+@Composable
+private fun Taught(settings: Settings, phrase: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val all by Lessons.items.collectAsState()
+    var choosing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { try { Lessons.load(context) } catch (_: IOException) { } }
+    fun change(edit: (List<Lesson>) -> List<Lesson>) { scope.launch { try { Lessons.edit(context, edit) } catch (_: IOException) { } } }
+    Title("Выученные команды")
+    Card { Toggle("Спрашивать «Верно?»", settings.askRight) { settings.askRight = it } }
+    Note("Когда простую команду поняла маленькая модель, «Рая» спросит, верно ли. После трёх «да» она выполняет её сразу, без модели и без вопроса. После «нет» так больше не делает. Звонки, будильники, напоминания и записи в календарь каждый раз разные, их она разбирает по словам и не запоминает.")
+    OutlinedButton({ choosing = true }, Modifier.fillMaxWidth(), enabled = phrase.isNotBlank()) { Text(if (phrase.isBlank()) "Чтобы научить, введите фразу выше" else "Научить: «$phrase»") }
+    DropdownMenu(choosing, { choosing = false }) {
+        for ((name, title) in Learned.choice) DropdownMenuItem({ Text(title) }, { choosing = false; change { Learned.agree(it, phrase, name, Lesson.ENOUGH) } })
+    }
+    val list = all.orEmpty()
+    if (list.isNotEmpty()) Card {
+        list.forEachIndexed { i, lesson ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(lesson.phrase)
+                    Text((Learned.command(lesson.command)?.title() ?: lesson.command) + if (lesson.refused) ": неверно" else if (lesson.known) ": выучено" else ": верно ${lesson.agreed} из ${Lesson.ENOUGH}",
+                        color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (!lesson.known) IconButton({ change { Learned.agree(it, lesson.phrase, lesson.command, Lesson.ENOUGH) } }) { Icon(Icons.Check, "Верно, запомнить", tint = Palette.Accent) }
+                IconButton({ change { known -> known - lesson } }) { Icon(Icons.Delete, "Удалить", tint = Palette.Muted) }
+            }
+        }
+    }
 }
 
 @Composable

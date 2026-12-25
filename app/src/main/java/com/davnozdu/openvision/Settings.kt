@@ -43,6 +43,8 @@ class Settings(context: Context) {
     var thinking by text("thinking", "low")
     /** The small model for commands, when there is one, see [com.davnozdu.openvision.llm.CommandModel]. */
     var ownModel by flag("own_model", true)
+    /** «Верно?» after a command that the small model understood, until it is learnt. */
+    var askRight by flag("ask_right", true)
     var searchKey: String
         get() = secret("search_key")
         set(v) = keep("search_key", v)

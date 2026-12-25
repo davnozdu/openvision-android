@@ -17,9 +17,12 @@ import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import com.davnozdu.openvision.text.Aloud
 import com.davnozdu.openvision.text.BargeIn
+import com.davnozdu.openvision.text.Learned
+import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Understood
+import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.Wording
 import com.davnozdu.openvision.llm.CommandModel
 import com.davnozdu.openvision.tools.Access
@@ -70,13 +73,19 @@ class Assistant(
     private var cameraIdle: Job? = null
     private var picture: Photo? = null
     private var asked = false
+    /** What the small model has understood and the owner has not confirmed yet. */
+    private class Doubt(val phrase: String, val command: String, val done: Understood) { var askedAt = 0L }
+    private var doubt: Doubt? = null
     private var startedAt = System.currentTimeMillis()
     private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
 
-    fun start() { listenOrWait() }
+    fun start() {
+        listenOrWait()
+        scope.launch { try { Lessons.load(context) } catch (e: IOException) { Log.w(TAG, "lessons not read", e) } }
+    }
 
     /** The microphone has just opened after a tap: from now on words are heard. */
     fun onMicrophone() { if (asked) { asked = false; speaker.chime(); keepListening() } }
@@ -97,6 +106,7 @@ class Assistant(
 
     fun onUtterance(text: String, language: String) {
         val called = wake.strip(text)
+        if (!busy() && judged(called ?: text)) return
         if (meeting != null && !busy()) {
             // At a meeting everything is written down and nothing is answered.
             if (VoiceCommand.of(called ?: text) == VoiceCommand.MEETING_OFF) meeting(false) else scope.launch { note(text) }
@@ -261,7 +271,27 @@ class Assistant(
         }
     }
 
+    /** «Да» or «нет» to «Верно?»; what was said after it is the next request. */
+    private fun judged(text: String): Boolean {
+        val asked = doubt?.takeIf { it.askedAt > 0 } ?: return false
+        doubt = null
+        if (SystemClock.elapsedRealtime() - asked.askedAt > DOUBT_MS) return false
+        val verdict = Verdict.of(text) ?: return false
+        teach { if (verdict.right) Learned.agree(it, asked.phrase, asked.command) else Learned.refuse(it, asked.phrase, asked.command) }
+        val torch = asked.done.local as? LocalCommand.Torch
+        if (!verdict.right && torch != null) Actions.torch(context, !torch.on)
+        if (verdict.rest.isNotBlank()) handle(verdict.rest)
+        else if (verdict.right) speaker.chime().also { keepListening() }
+        else speak("Поняла, больше так не сделаю. Скажите по-другому.")
+        return true
+    }
+
+    private fun teach(change: (List<Lesson>) -> List<Lesson>) {
+        scope.launch { try { Lessons.edit(context, change) } catch (e: IOException) { Log.w(TAG, "lesson not kept", e) } }
+    }
+
     private fun handle(text: String) {
+        doubt = null
         when (AssistantName.of(text)) {
             AssistantName.GEMINI -> { hand(Callee.GEMINI); return }
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
@@ -269,12 +299,19 @@ class Assistant(
         }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
         val at = SystemClock.elapsedRealtime()
-        val known = Wording.understand(context, text)
+        val lessons = Lessons.items.value.orEmpty()
+        val known = Wording.understand(context, text, lessons)
         if (known.known || !settings.ownModel || !CommandModel.file(context).exists()) { perform(text, known); return }
         window?.cancel(); answer?.cancel()
         state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
         answer = scope.launch {
-            val understood = CommandModel.ask(context, text)?.let { ModelAnswer.read(it.text, text) } ?: Understood()
+            var understood = CommandModel.ask(context, text)?.let { ModelAnswer.read(it.text, text) } ?: Understood()
+            val name = Learned.name(understood)
+            if (name != null) {
+                if (Learned.refused(lessons, text, name)) understood = Understood()
+                // Nothing is said when the music starts, so nothing is asked.
+                else if (settings.askRight && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
+            }
             Log.i(TAG, "small model: ${if (understood.known) "a command" else "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
             perform(text, understood)
         }
@@ -300,6 +337,7 @@ class Assistant(
         val local = understood.local?.takeIf { possible(it) }
         run {
             if (local != null && fulfil(local, text)) { Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            doubt = null
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
             converse(text) { delta ->
@@ -315,7 +353,7 @@ class Assistant(
     /** What needs an access that the owner has not given goes to the AI, which explains how to give it. */
     private fun possible(command: LocalCommand) = when (command) {
         is LocalCommand.Call, LocalCommand.MissedCalls, LocalCommand.NewMessages -> tools.phone.on
-        is LocalCommand.Calendar -> Access.CALENDAR.on(context, settings)
+        is LocalCommand.Calendar, is LocalCommand.Event -> Access.CALENDAR.on(context, settings)
         LocalCommand.Place -> Access.PLACE.on(context, settings)
         else -> true
     }
@@ -358,7 +396,13 @@ class Assistant(
                 say("Записала в заметки.")
             }
             is LocalCommand.Alarm -> say(Actions.alarm(context, command) ?: return false)
-            is LocalCommand.OpenApp -> say(Actions.open(context, command.app) ?: return false)
+            is LocalCommand.Event -> {
+                val at = java.time.LocalDate.now().plusDays(command.day.toLong()).atTime(command.time)
+                if (!at.isAfter(LocalDateTime.now())) return false
+                val answer = tools.device.run("add_event", JSONObject().put("title", command.title).put("at", at.toString()).put("minutes", command.minutes))
+                say(if (answer.startsWith("Записано")) "Записала в календарь " + listOf("на сегодня", "на завтра", "на послезавтра")[command.day] + " в " + command.time.format(DateTimeFormatter.ofPattern("HH:mm")) + ": ${command.title}." else "$answer.")
+            }
+            is LocalCommand.OpenApp -> say((Actions.open(context, command.app) ?: return false).also { if (it != "Открываю.") doubt = null })
             is LocalCommand.RemindAt -> {
                 val at = java.time.LocalDate.now().plusDays(command.day.toLong()).atTime(command.time)
                 if (!at.isAfter(LocalDateTime.now())) return false
@@ -490,8 +534,9 @@ class Assistant(
         answer = scope.launch {
             try {
                 turn()
+                doubt?.takeIf { it.askedAt == 0L }?.let { say("Верно?"); it.askedAt = SystemClock.elapsedRealtime() }
             } catch (e: CancellationException) { throw e
-            } catch (e: CameraException) { say(e.message.orEmpty())
+            } catch (e: CameraException) { doubt = null; say(e.message.orEmpty())
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) {
                 Log.w(TAG, "glasses", e)
                 say("Камера очков не отвечает. Попробуйте ещё раз.")
@@ -666,6 +711,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
 
     companion object {
         private const val TAG = "Assistant"
+        private const val DOUBT_MS = 30_000L
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L
         private const val MAX_HISTORY = 40
