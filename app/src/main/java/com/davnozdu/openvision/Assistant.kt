@@ -160,7 +160,8 @@ class Assistant(
     /** The last answer, of which an echo may still be heard. */
     private fun answered() = state.value.lines.takeLastWhile { !it.fromUser }.joinToString(" ") { it.text }
 
-    private fun bargesIn(text: String) = settings.bargeIn && !state.value.translating && meeting == null && BargeIn.by(text, answered())
+    /** A command that is carried out is not talked over: a stray word nearby would open the microphone anew. «Стоп», her name and a tap still work. */
+    private fun bargesIn(text: String) = settings.bargeIn && !fulfilled && !state.value.translating && meeting == null && BargeIn.by(text, answered())
 
     /** The button on the screen, or a touch of the glasses: listen right now, or enough. */
     fun tap() {
@@ -362,7 +363,7 @@ class Assistant(
             if (name != null) {
                 if (Learned.refused(lessons, text, name)) understood = Understood()
                 // Nothing is said when the music starts, so nothing is asked.
-                else if (settings.askRight && !ordered && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
+                else if (!ordered && understood.local !is LocalCommand.Media) doubt = Doubt(text, name, understood)
             }
             Log.i(TAG, "small model: ${understood.voice ?: understood.local?.let { it::class.simpleName } ?: "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
             perform(text, understood)
@@ -426,7 +427,7 @@ class Assistant(
                 val eye = lens(command.phone)
                 // Nothing is waited for: the shutter is heard in the glasses, and she is free for the next command.
                 shootAside(eye, command.fine)
-                say(if (eye === phoneCamera && camera !== phoneCamera) "Снимаю телефоном." else "Снимаю.")
+                if (eye === phoneCamera && camera !== phoneCamera) say("Снимаю телефоном.") else done("Снимаю.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -439,7 +440,7 @@ class Assistant(
                 Reminders.add(context, System.currentTimeMillis() + command.minutes * 60_000L, command.text)
                 say("Хорошо, через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".")
             }
-            is LocalCommand.Torch -> say(Actions.torch(context, command.on) ?: return false)
+            is LocalCommand.Torch -> (Actions.torch(context, command.on) ?: return false).let { if (it.startsWith("Фонарик в")) done(it) else say(it) }
             // Nothing is said: the music itself is the answer.
             is LocalCommand.Media -> { finish(); scope.launch { delay(1200); Actions.media(context, command.action) } }
             is LocalCommand.Volume -> {
@@ -448,7 +449,7 @@ class Assistant(
                     val least = audio.getStreamMinVolume(stream)
                     try { audio.setStreamVolume(stream, least + (audio.getStreamMaxVolume(stream) - least) * command.percent / 100, 0) } catch (e: SecurityException) { Log.w(TAG, "volume", e) }
                 }
-                say("Громкость " + Aloud.count(command.percent, "процент", "процента", "процентов") + ".")
+                done("Громкость " + Aloud.count(command.percent, "процент", "процента", "процентов") + ".")
             }
             is LocalCommand.TakeNote -> {
                 Notes.save(context, Note(System.currentTimeMillis(), command.text.replaceFirstChar { it.uppercaseChar() }.take(60), command.text))
@@ -592,7 +593,7 @@ class Assistant(
         val step = maxOf(1, audio.getStreamMaxVolume(stream) / 8)
         val wanted = (before + if (up) step else -step).coerceIn(audio.getStreamMinVolume(stream), audio.getStreamMaxVolume(stream))
         try { audio.setStreamVolume(stream, wanted, 0) } catch (e: SecurityException) { Log.w("Assistant", "volume", e) }
-        speak(if (audio.getStreamVolume(stream) != before) (if (up) "Сделал громче." else "Сделал тише.") else if (up) "Громче уже некуда." else "Тише уже некуда.")
+        if (audio.getStreamVolume(stream) != before) run { done(if (up) "Громче." else "Тише.") } else speak(if (up) "Громче уже некуда." else "Тише уже некуда.")
     }
 
     fun cameraMode(on: Boolean) = run(VIDEO_MS) {
@@ -681,6 +682,13 @@ class Assistant(
         speaker.say(SpeechText.prepare(text))
     }
 
+    /** A short tone instead of words; the words are only on the screen. */
+    private fun done(text: String) {
+        line(false, text)
+        state.update { it.copy(stage = Stage.SPEAKING) }
+        speaker.done()
+    }
+
     /** One turn: thinking, speaking, then waiting for a follow-up question. */
     private fun run(limit: Long = SILENCE_MS, turn: suspend () -> Unit) {
         window?.cancel()
@@ -699,7 +707,7 @@ class Assistant(
                     turn()
                     watch.cancel()
                 }
-                doubt?.takeIf { it.askedAt == 0L }?.let { say("Верно?"); it.askedAt = SystemClock.elapsedRealtime() }
+                doubt?.takeIf { it.askedAt == 0L }?.let { if (settings.askRight) say("Верно?"); it.askedAt = SystemClock.elapsedRealtime() }
             } catch (e: CancellationException) { throw e
             } catch (e: CameraException) { doubt = null; say(e.message.orEmpty())
             } catch (e: TooLong) {
@@ -725,10 +733,12 @@ class Assistant(
             val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.trimEnd().endsWith("?") } == true
             val over = fulfilled || !asks && (ordered || !awaited && !settings.talkOn)
             awaited = false
-            Log.i(TAG, if (doubt != null || !over) "listening on" else "the talk is over")
+            // Unasked, «нет» or «да» still counts when she is called again soon.
+            val asking = doubt != null && settings.askRight
+            Log.i(TAG, if (asking || !over) "listening on" else "the talk is over")
             fulfilled = false
             ordered = false
-            if (doubt != null) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
+            if (asking) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
         }
     }
 

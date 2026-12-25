@@ -102,6 +102,9 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
     /** Short rising tones: «слушаю». */
     fun chime() = enqueue(Phrase(generation.get(), null, CHIME))
 
+    /** One short low tone: «сделано». */
+    fun done() = enqueue(Phrase(generation.get(), null, DONE))
+
     private fun enqueue(phrase: Phrase) { waiting.update { it + 1 }; texts.trySend(phrase) }
 
     fun stop() { generation.incrementAndGet() }
@@ -118,6 +121,10 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
             val t = i % half
             val fade = min(1.0, min(t, half - t) / 480.0)
             (sin(2 * PI * (if (i < half) 660 else 880) * t / NativeTts.RATE) * fade * 5000).toInt().toShort()
+        }
+        val DONE = ShortArray(NativeTts.RATE * 12 / 100) { i ->
+            val fade = min(1.0, min(i, NativeTts.RATE * 12 / 100 - i) / 480.0)
+            (sin(2 * PI * 523 * i / NativeTts.RATE) * fade * 5000).toInt().toShort()
         }
     }
 }
