@@ -129,7 +129,23 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
     Update(settings)
+    Support()
     Note("Речь распознаётся и озвучивается на телефоне. В ИИ уходят текст вопроса и снимки.")
+}
+
+@Composable
+private fun Support() {
+    val context = LocalContext.current
+    Title("Поддержать проект")
+    Card {
+        listOf("GitHub Sponsors" to "https://github.com/sponsors/davnozdu", "PayPal" to "https://paypal.me/davnozdu", "ЮMoney" to "https://yoomoney.ru/to/41001241988579").forEachIndexed { i, (name, url) ->
+            if (i > 0) Divider()
+            Item(Icons.Heart, name, "") {
+                try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) { }
+            }
+        }
+    }
+    Note("«Рая» бесплатна и останется открытой. Поддержка по желанию.")
 }
 
 @Composable

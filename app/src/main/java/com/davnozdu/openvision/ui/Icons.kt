@@ -31,6 +31,7 @@ object Icons {
     val Note = icon("M6,3.5 H15 L19,7.5 V20.5 H6 Z M9,11 H16 M9,14.5 H16 M9,7.5 H12")
     val Search = icon("M4.5,10.5 A6,6 0 1 0 16.5,10.5 A6,6 0 1 0 4.5,10.5 M15,15 L20,20")
     val Share = icon("M12,14.5 V4 M8,7.5 L12,3.5 L16,7.5 M6.5,11 H5 V20 H19 V11 H17.5")
+    val Heart = icon("M12,19.5 L4.8,12.3 A4.4,4.4 0 0 1 11,6 L12,7 L13,6 A4.4,4.4 0 0 1 19.2,12.3 Z")
     val Info = icon("M3.5,12 A8.5,8.5 0 1 0 20.5,12 A8.5,8.5 0 1 0 3.5,12 M12,11 V16 M12,7.8 V8")
 
     private fun icon(path: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
