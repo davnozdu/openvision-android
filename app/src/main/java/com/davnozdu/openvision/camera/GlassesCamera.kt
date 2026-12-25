@@ -126,6 +126,16 @@ class GlassesCamera(
         return best ?: capture()
     }
 
+    /** A full photo in the middle of live video: the video stops for it and then starts anew. The Wi-Fi link is kept up in between. */
+    suspend fun photoAmidVideo(onPhoto: suspend (Photo?) -> Unit, onStream: (Stream) -> Unit) = lock.withLock {
+        val link = WifiLink.open(connect())
+        try {
+            onPhoto(fullPhoto())
+            ensureStreaming(onStream)
+        } finally { link?.close() }
+        Unit
+    }
+
     private suspend fun fullPhoto(): Photo? {
         checkAccess()
         val current = connect()

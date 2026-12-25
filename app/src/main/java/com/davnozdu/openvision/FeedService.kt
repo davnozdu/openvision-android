@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.SystemClock
@@ -16,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.GlassesCamera
 import com.davnozdu.openvision.camera.bytes
+import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.types.VideoQuality
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Device
@@ -24,6 +27,7 @@ import com.meta.wearable.dat.core.types.LinkState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.merge
@@ -47,6 +51,11 @@ class FeedService : LifecycleService() {
     private var camera: GlassesCamera? = null
     /** 2: the middle of the picture, twice as large. ChatGPT sends only 540×720 of what it gets, so small print needs this. */
     @Volatile private var zoom = 1
+    /** The AI is looking at a photo instead of the video. */
+    private var still = false
+    private var taking: Job? = null
+    private var sending: Job? = null
+    private var out: DataOutputStream? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -54,10 +63,14 @@ class FeedService : LifecycleService() {
         if (intent?.action == ZOOM && job != null) {
             zoom = if (zoom == 1) 2 else 1
             Log.i(TAG, "zoom $zoom")
-            getSystemService(NotificationManager::class.java).notify(2, note())
+            show()
             return START_NOT_STICKY
         }
-        zoom = 1
+        if (intent?.action == PHOTO && job != null) {
+            if (still) { taking?.cancel(); lifecycleScope.launch { backToVideo() } } else if (taking?.isActive != true) takePhoto()
+            return START_NOT_STICKY
+        }
+        zoom = 1; still = false
         try {
             ServiceCompat.startForeground(this, 2, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
@@ -73,9 +86,12 @@ class FeedService : LifecycleService() {
     }
 
     private fun note() = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setOngoing(true)
-        .setContentTitle(if (zoom == 1) "Камера очков подключена к ИИ" else "ИИ видит крупный план")
+        .setContentTitle(if (still) "ИИ смотрит чёткий снимок" else if (zoom == 1) "Камера очков подключена к ИИ" else "ИИ видит крупный план")
+        .addAction(0, if (still) "Вернуть видео" else "Чёткий снимок", PendingIntent.getService(this, 4, Intent(this, FeedService::class.java).setAction(PHOTO), PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, if (zoom == 1) "Крупнее, для текста" else "Весь кадр", PendingIntent.getService(this, 3, Intent(this, FeedService::class.java).setAction(ZOOM), PendingIntent.FLAG_IMMUTABLE))
         .build()
+
+    private fun show() = getSystemService(NotificationManager::class.java).notify(2, note())
 
     private suspend fun serve(token: String) {
         val listening = ServerSocket().also { server = it }
@@ -125,43 +141,88 @@ class FeedService : LifecycleService() {
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
         val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true).also { camera = it }
-        val out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
-        var sending: Job? = null
+        out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         try {
-            glasses.openVideo { stream ->
-                sending = lifecycleScope.launch(Dispatchers.IO.limitedParallelism(1)) {
-                    var frames = 0; var bytes = 0L; var since = SystemClock.elapsedRealtime()
-                    try {
-                        stream.videoStream.collect { frame ->
-                            if (!frame.isCompressed) return@collect
-                            val data = frame.bytes()
-                            out.writeInt(data.size); out.writeInt((if (frame.isCodecConfig) 1 else 0) or (zoom - 1 shl 8)); out.writeInt(frame.width); out.writeInt(frame.height)
-                            out.writeLong(frame.presentationTimeUs); out.write(data); out.flush()
-                            frames++; bytes += data.size
-                            val passed = SystemClock.elapsedRealtime() - since
-                            if (passed >= 5000) {
-                                Log.i(TAG, "${frame.width}x${frame.height}, ${frames * 1000 / passed} fps, ${bytes * 8 / passed} kbit/s")
-                                frames = 0; bytes = 0; since += passed
-                            }
-                        }
-                    } catch (e: IOException) { Log.i(TAG, "ChatGPT closed the camera") }
-                }
-            }
+            glasses.openVideo(::pass)
             // ChatGPT sends nothing more: this returns when it closes the camera.
             withContext(Dispatchers.IO) { client.getInputStream().read() }
         } catch (e: CameraException) { Log.w(TAG, "glasses", e)
         } finally { sending?.cancel() }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun pass(stream: Stream) {
+        sending?.cancel()
+        sending = lifecycleScope.launch(Dispatchers.IO.limitedParallelism(1)) {
+            var frames = 0; var bytes = 0L; var since = SystemClock.elapsedRealtime()
+            try {
+                stream.videoStream.collect { frame ->
+                    if (!frame.isCompressed) return@collect
+                    val data = frame.bytes()
+                    send(if (frame.isCodecConfig) SETTINGS else 0, frame.width, frame.height, frame.presentationTimeUs, data)
+                    frames++; bytes += data.size
+                    val passed = SystemClock.elapsedRealtime() - since
+                    if (passed >= 5000) {
+                        Log.i(TAG, "${frame.width}x${frame.height}, ${frames * 1000 / passed} fps, ${bytes * 8 / passed} kbit/s")
+                        frames = 0; bytes = 0; since += passed
+                    }
+                }
+            } catch (e: IOException) { Log.i(TAG, "the app closed the camera") }
+        }
+    }
+
+    /** One record of the feed; the module reads the same in Feed.java. */
+    private fun send(flags: Int, width: Int, height: Int, time: Long, data: ByteArray) {
+        val to = out ?: return
+        synchronized(to) {
+            to.writeInt(data.size); to.writeInt(flags or (zoom - 1 shl 8)); to.writeInt(width); to.writeInt(height)
+            to.writeLong(time); to.write(data); to.flush()
+        }
+    }
+
+    /** Live video has 2 megapixels, a photo 12: with it the AI reads what the video blurs. Shown for a while, then the video goes on. */
+    private fun takePhoto() {
+        val glasses = camera ?: return
+        val began = SystemClock.elapsedRealtime()
+        taking = lifecycleScope.launch {
+            try {
+                glasses.photoAmidVideo({ photo ->
+                    if (photo == null) return@photoAmidVideo
+                    withContext(Dispatchers.IO) {
+                        // Turned upright by the decoder; the module understands JPEG alone.
+                        val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(photo.bytes))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                        val jpeg = java.io.ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+                        Log.i(TAG, "photo ${picture.width}x${picture.height}, ${jpeg.size} bytes, ${SystemClock.elapsedRealtime() - began} ms after the touch")
+                        send(STILL, picture.width, picture.height, 0, jpeg)
+                        picture.recycle()
+                    }
+                    still = true
+                    show()
+                }, ::pass)
+                Log.i(TAG, "video goes on ${SystemClock.elapsedRealtime() - began} ms after the touch")
+            } catch (e: CameraException) { Log.w(TAG, "photo", e) } catch (e: IOException) { Log.w(TAG, "photo", e) }
+            if (still) { delay(STILL_MS); backToVideo() }
+        }
+    }
+
+    private suspend fun backToVideo() {
+        still = false
+        try { withContext(Dispatchers.IO) { send(VIDEO, 0, 0, 0, ByteArray(0)) } } catch (e: IOException) { Log.i(TAG, "already closed") }
+        show()
+    }
+
     private fun end() {
         job?.cancel(); job = null
+        taking?.cancel(); taking = null
         camera?.close(); camera = null
         server?.runCatching { close() }; server = null
     }
 
     override fun onDestroy() { end(); super.onDestroy() }
 
-    private companion object { const val TAG = "FeedService"; const val ZOOM = "zoom"; const val PORT = 38917
+    private companion object { const val TAG = "FeedService"; const val ZOOM = "zoom"; const val PHOTO = "photo"; const val STILL_MS = 30_000L
+        const val SETTINGS = 1; const val STILL = 2; const val VIDEO = 4
+        const val PORT = 38917
         val BLUETOOTH = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
         val GLASSES = Regex("ray-?ban|rb meta|meta|oakley", RegexOption.IGNORE_CASE)
     }

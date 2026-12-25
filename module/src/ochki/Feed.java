@@ -1,5 +1,7 @@
 package ochki;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.SurfaceTexture;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
@@ -10,6 +12,7 @@ import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
+import android.opengl.GLUtils;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
@@ -50,7 +53,9 @@ final class Feed {
     private EGLContext context;
     private EGLConfig config;
     private EGLSurface idle;
-    private int program, texture;
+    private int program, texture, stillProgram, stillTexture;
+    /** A photo shown in place of the video; 0 when there is none. */
+    private int stillWidth, stillHeight;
     private SurfaceTexture picture;
     private Surface decoded;
     private int width = 720, height = 1280;
@@ -157,14 +162,20 @@ final class Feed {
         idle = EGL14.eglCreatePbufferSurface(display, config, new int[] {EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE}, 0);
         EGL14.eglMakeCurrent(display, idle, idle, context);
         program = GLES20.glCreateProgram();
-        shader(GLES20.GL_VERTEX_SHADER, "attribute vec2 p; uniform vec2 s; uniform mat4 m; varying vec2 t; void main() {"
-            + " vec2 q = p * s; gl_Position = vec4(-q.y, q.x, 0.0, 1.0); t = (m * vec4(p * 0.5 + 0.5, 0.0, 1.0)).xy; }");
-        shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 t; uniform samplerExternalOES i; uniform float b;"
+        String corners = "attribute vec2 p; uniform vec2 s; uniform mat4 m; varying vec2 t; void main() {"
+            + " vec2 q = p * s; gl_Position = vec4(-q.y, q.x, 0.0, 1.0); t = (m * vec4(p * 0.5 + 0.5, 0.0, 1.0)).xy; }";
+        shader(program, GLES20.GL_VERTEX_SHADER, corners);
+        shader(program, GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 t; uniform samplerExternalOES i; uniform float b;"
             + " void main() { if (b == 0.0) { gl_FragColor = vec4(texture2D(i, t).rgb, 1.0); return; } vec3 c = vec3(0.0);"
             + " for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) c += texture2D(i, t + b * vec2(float(x), float(y) * 0.5625)).rgb;"
             + " gl_FragColor = vec4(c / 25.0, 1.0); }");
         GLES20.glBindAttribLocation(program, 0, "p");
         GLES20.glLinkProgram(program);
+        stillProgram = GLES20.glCreateProgram();
+        shader(stillProgram, GLES20.GL_VERTEX_SHADER, corners);
+        shader(stillProgram, GLES20.GL_FRAGMENT_SHADER, "precision highp float; varying vec2 t; uniform sampler2D i; void main() { gl_FragColor = vec4(texture2D(i, t).rgb, 1.0); }");
+        GLES20.glBindAttribLocation(stillProgram, 0, "p");
+        GLES20.glLinkProgram(stillProgram);
         int[] id = new int[1];
         GLES20.glGenTextures(1, id, 0);
         texture = id[0];
@@ -176,7 +187,7 @@ final class Feed {
         decoded = new Surface(picture);
     }
 
-    private void shader(int type, String source) {
+    private static void shader(int program, int type, String source) {
         int s = GLES20.glCreateShader(type);
         GLES20.glShaderSource(s, source);
         GLES20.glCompileShader(s);
@@ -188,23 +199,66 @@ final class Feed {
 
     private static final FloatBuffer CORNERS = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().put(new float[] {-1, -1, 1, -1, -1, 1, 1, 1});
 
+    /** A photo's first row is its top, a video's coordinates count from the bottom. */
+    private static final float[] TOP_DOWN = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 1, 0, 1};
+    private final Runnable again = this::repeat;
+
+    private void still(byte[] jpeg) {
+        Bitmap b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+        if (b == null) { Log.w(Hook.TAG, "photo not understood"); return; }
+        run(() -> {
+            if (display == null) return;
+            EGL14.eglMakeCurrent(display, idle, idle, context);
+            if (stillTexture == 0) { int[] id = new int[1]; GLES20.glGenTextures(1, id, 0); stillTexture = id[0]; }
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTexture);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0);
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            int error = GLES20.glGetError();
+            if (error != 0) { Log.w(Hook.TAG, "photo refused: 0x" + Integer.toHexString(error)); return; }
+            stillWidth = b.getWidth(); stillHeight = b.getHeight();
+            Log.i(Hook.TAG, "photo shown, " + stillWidth + "x" + stillHeight);
+            gl.removeCallbacks(again);
+            again.run();
+        });
+        b.recycle();
+    }
+
+    /** Between the photo and the new video nothing comes from the glasses, and the app still wants frames. */
+    private void repeat() {
+        if (stillWidth == 0 || closed) return;
+        show();
+        gl.postDelayed(again, 66);
+    }
+
     private void draw() {
         if (closed || display == null) return;
         EGL14.eglMakeCurrent(display, idle, idle, context);
         picture.updateTexImage();
         picture.getTransformMatrix(turn);
-        boolean soft = easy != null && easy.wanted();
+        if (stillWidth == 0) show();
+    }
+
+    private void show() {
+        if (closed || display == null) return;
+        boolean photo = stillWidth > 0;
+        boolean soft = !photo && easy != null && easy.wanted();
+        int program = photo ? stillProgram : this.program;
         for (Map.Entry<Surface, Target> e : targets.entrySet()) {
             Target t = e.getValue();
             if (!EGL14.eglMakeCurrent(display, t.egl, t.egl, context)) continue;
             // The buffer lies on its side, as from the sensor of the back camera: what is upright here is height x width.
-            float wanted = (float) t.size.getHeight() / t.size.getWidth(), have = (float) width / height;
+            float wanted = (float) t.size.getHeight() / t.size.getWidth(), have = photo ? (float) stillWidth / stillHeight : (float) width / height;
             GLES20.glViewport(0, 0, t.size.getWidth(), t.size.getHeight());
             GLES20.glUseProgram(program);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "s"), zoom * Math.max(1, have / wanted), zoom * Math.max(1, wanted / have));
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "b"), soft ? 0.007f : 0f);
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, turn, 0);
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
+            if (!photo) GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "b"), soft ? 0.007f : 0f);
+            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, photo ? TOP_DOWN : turn, 0);
+            if (photo) GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTexture);
+            else GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
             CORNERS.position(0);
             GLES20.glEnableVertexAttribArray(0);
             GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, CORNERS);
@@ -215,7 +269,7 @@ final class Feed {
         if (drawn++ % 300 == 0) Log.i(Hook.TAG, "frames of the glasses drawn: " + drawn);
     }
 
-    /** Record: length, flags (bit 0: decoder settings, from bit 8: zoom less one), width, height, time, HEVC data. */
+    /** Record: length, flags (bit 0: decoder settings, bit 1: a JPEG photo to show instead of the video, bit 2: the video again, from bit 8: zoom less one), width, height, time, HEVC data. */
     private void read() {
         MediaCodec codec = null;
         try {
@@ -225,11 +279,13 @@ final class Feed {
                 int length = in.readInt();
                 int flags = in.readInt(), w = in.readInt(), h = in.readInt();
                 long time = in.readLong();
-                if (length < 0 || length > 4_000_000) throw new IOException("bad record");
+                if (length < 0 || length > 16_000_000) throw new IOException("bad record");
                 byte[] data = new byte[length];
                 in.readFully(data);
                 boolean settings = (flags & 1) != 0;
                 zoom = 1 + (flags >> 8 & 3);
+                if ((flags & 2) != 0) { still(data); continue; }
+                if ((flags & 4) != 0) { gl.post(() -> stillWidth = 0); continue; }
                 if (codec == null) {
                     width = w; height = h;
                     MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h);
