@@ -86,6 +86,7 @@ class GlassesCamera(
         quality = VideoQuality.HIGH
         frameRate = 30
         var allowed = false
+        prepare()
         Wearables.checkPermissionStatus(Permission.MICROPHONE).fold(onSuccess = { allowed = it == PermissionStatus.Granted }, onFailure = { _, _ -> })
         try {
             if (allowed) try { recordWith(recorder, AudioCodec.PCM(AudioSampleRate.RATE_48000, 1), onEnd); return@withLock } catch (e: CameraException) {
@@ -327,8 +328,16 @@ class GlassesCamera(
         session?.removeCamera()
     }
 
+    /** After a restart of the phone the assistant works before anybody opens the app's own screen. Repeating it does no harm. */
+    private fun prepare() {
+        if (context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw CameraException("Нет доступа к Bluetooth. Откройте приложение «Рая» и разрешите его")
+        Wearables.initialize(context.applicationContext)
+    }
+
     /** The grant is kept in the glasses: until the link to them is up the question fails or times out, which is not a refusal. */
     private suspend fun checkAccess() {
+        prepare()
         for (attempt in 1..ACCESS_ATTEMPTS) {
             var status: PermissionStatus? = null
             Wearables.checkPermissionStatus(Permission.CAMERA).fold(onSuccess = { status = it },

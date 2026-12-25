@@ -451,6 +451,9 @@ class Assistant(
                 turn()
             } catch (e: CancellationException) { throw e
             } catch (e: CameraException) { say(e.message.orEmpty())
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) {
+                Log.w(TAG, "glasses", e)
+                say("Камера очков не отвечает. Попробуйте ещё раз.")
             } catch (e: IOException) {
                 Log.w(TAG, "request failed", e)
                 val reason = if (e is com.davnozdu.openvision.llm.LlmException) e.message.orEmpty() else "Нет связи с сервером ИИ"
