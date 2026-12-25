@@ -1,0 +1,61 @@
+package com.davnozdu.openvision.camera
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.max
+
+/** A picture as it was taken; [forModel] is the small copy that is sent. */
+class Photo(private val source: ImageDecoder.Source, private val original: ByteArray?, private val mime: String) {
+    val forModel: ByteArray by lazy {
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val longest = max(info.size.width, info.size.height)
+            if (longest > MAX_SIDE) decoder.setTargetSize(info.size.width * MAX_SIDE / longest, info.size.height * MAX_SIDE / longest)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+    }
+
+    /** Puts the original into the phone's gallery, album «Очки». */
+    fun save(context: Context) {
+        val bytes = original ?: return
+        val name = "ochki_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Очки")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException("Галерея недоступна")
+        try {
+            (resolver.openOutputStream(uri) ?: throw IOException("Галерея недоступна")).use { it.write(bytes) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: IOException) { resolver.delete(uri, null, null); throw e }
+    }
+
+    companion object {
+        private const val MAX_SIDE = 1280
+        fun of(bytes: ByteArray, mime: String) = Photo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), bytes, mime)
+        fun of(context: Context, uri: Uri) = Photo(ImageDecoder.createSource(context.contentResolver, uri), null, "")
+    }
+}
+
+class CameraException(message: String) : IOException(message)
+
+interface CameraSource {
+    /** Turns the camera on (or leaves it on) and takes a picture; throws [CameraException] with words for the user. */
+    suspend fun capture(): Photo
+    suspend fun open()
+    fun close()
+}

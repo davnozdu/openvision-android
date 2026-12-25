@@ -1,0 +1,84 @@
+package com.davnozdu.openvision
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.davnozdu.openvision.text.WakePhrase
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+data class Provider(val id: String, val title: String, val url: String, val model: String)
+
+class Settings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var providerId by text("provider", PROVIDERS.first().id)
+    val provider get() = PROVIDERS.firstOrNull { it.id == providerId } ?: PROVIDERS.first()
+    /** Address, model and key are kept separately for every provider. */
+    var url: String
+        get() = prefs.getString("url_$providerId", null)?.ifBlank { null } ?: provider.url
+        set(v) = prefs.edit().putString("url_$providerId", v.trim()).apply()
+    var model: String
+        get() = prefs.getString("model_$providerId", null)?.ifBlank { null } ?: provider.model
+        set(v) = prefs.edit().putString("model_$providerId", v.trim()).apply()
+    var key: String
+        get() = prefs.getString("key_$providerId", null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
+        set(v) = prefs.edit().putString("key_$providerId", if (v.isBlank()) null else Secret.seal(v.trim())).apply()
+
+    var wakePhrases by text("wake", WakePhrase.DEFAULT)
+    var wakeRequired by flag("wake_required", true)
+    var glassesMic by flag("glasses_mic", true)
+    var glassesCamera by flag("glasses_camera", true)
+    var voice by number("voice", 4)
+    var speedPercent by number("speed", 100)
+    var followUpSeconds by number("follow_up", 8)
+    var about by text("about", "")
+
+    private fun text(name: String, default: String) = Pref({ prefs.getString(name, null)?.ifBlank { null } ?: default }, { prefs.edit().putString(name, it).apply() })
+    private fun flag(name: String, default: Boolean) = Pref({ prefs.getBoolean(name, default) }, { prefs.edit().putBoolean(name, it).apply() })
+    private fun number(name: String, default: Int) = Pref({ prefs.getInt(name, default) }, { prefs.edit().putInt(name, it).apply() })
+
+    class Pref<T>(private val get: () -> T, private val set: (T) -> Unit) {
+        operator fun getValue(owner: Any?, property: kotlin.reflect.KProperty<*>) = get()
+        operator fun setValue(owner: Any?, property: kotlin.reflect.KProperty<*>, value: T) = set(value)
+    }
+
+    companion object {
+        val PROVIDERS = listOf(
+            Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest"),
+            Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6"),
+            Provider("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+            Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
+            Provider("custom", "Свой сервер", "", ""),
+        )
+    }
+}
+
+/** API keys are encrypted with a key that never leaves the Android Keystore. */
+private object Secret {
+    private const val ALIAS = "api-keys"
+
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+
+    fun seal(text: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()), Base64.NO_WRAP)
+    }
+
+    fun open(sealed: String): String {
+        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12)) }
+        return String(cipher.doFinal(bytes, 12, bytes.size - 12))
+    }
+}

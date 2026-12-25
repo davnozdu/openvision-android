@@ -1,0 +1,110 @@
+package com.davnozdu.openvision.speech
+
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.min
+import kotlin.math.sin
+
+/** Speaks phrases one after another; the next one is synthesized while the current one sounds. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Speaker(scope: CoroutineScope, models: SpeechModels, headset: AudioDeviceInfo?) {
+    var voice = 4
+    var speed = 1f
+
+    private class Phrase(val generation: Int, val text: String?, val pcm: ShortArray? = null)
+
+    private val generation = AtomicInteger()
+    private val waiting = MutableStateFlow(0)
+    private val texts = Channel<Phrase>(Channel.UNLIMITED)
+    private val sounds = Channel<Phrase>(2)
+    private val track = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            // On a Bluetooth call channel only «communication» sound reaches the glasses.
+            .setUsage(if (headset != null) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT).build())
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(NativeTts.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build()
+
+    init {
+        if (headset != null) track.preferredDevice = headset
+        scope.launch(Dispatchers.Default.limitedParallelism(1)) {
+            var engine: NativeTts? = null
+            try {
+                for (phrase in texts) {
+                    val pcm = if (phrase.generation != generation.get()) ShortArray(0) else phrase.pcm ?: try {
+                        val tts = engine ?: NativeTts(models.tts, 2).also { engine = it }
+                        tts.synthesize(phrase.text!!, voice, speed)
+                    } catch (e: IllegalStateException) { Log.e(TAG, "synthesis failed", e); ShortArray(0) }
+                    sounds.send(Phrase(phrase.generation, null, pcm))
+                }
+            } finally { engine?.close() }
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                for (sound in sounds) {
+                    play(sound)
+                    waiting.update { it - 1 }
+                }
+            } finally { track.release() }
+        }
+    }
+
+    private suspend fun play(sound: Phrase) {
+        val pcm = sound.pcm!!
+        if (pcm.isEmpty() || sound.generation != generation.get()) return
+        track.play()
+        val start = track.playbackHeadPosition
+        var at = 0
+        while (at < pcm.size) {
+            if (sound.generation != generation.get()) { track.pause(); track.flush(); return }
+            val n = track.write(pcm, at, min(STEP, pcm.size - at))
+            if (n <= 0) { Log.e(TAG, "playback failed: $n"); return }
+            at += n
+        }
+        if (waiting.value > 1) return
+        // The last phrase: wait until it has really sounded, or the microphone hears its tail as a question.
+        var left = 100
+        while (left-- > 0 && track.playbackHeadPosition - start < pcm.size && sound.generation == generation.get()) delay(20)
+        track.pause()
+        track.flush()
+    }
+
+    fun say(text: String) = enqueue(Phrase(generation.get(), text))
+
+    /** Short rising tones: «слушаю». */
+    fun chime() = enqueue(Phrase(generation.get(), null, CHIME))
+
+    private fun enqueue(phrase: Phrase) { waiting.update { it + 1 }; texts.trySend(phrase) }
+
+    fun stop() { generation.incrementAndGet() }
+
+    suspend fun awaitSilence() { waiting.first { it == 0 } }
+
+    fun close() { stop(); texts.close(); sounds.close() }
+
+    private companion object {
+        const val TAG = "Speaker"
+        const val STEP = NativeTts.RATE / 20
+        val CHIME = ShortArray(NativeTts.RATE * 22 / 100) { i ->
+            val half = NativeTts.RATE * 11 / 100
+            val t = i % half
+            val fade = min(1.0, min(t, half - t) / 480.0)
+            (sin(2 * PI * (if (i < half) 660 else 880) * t / NativeTts.RATE) * fade * 5000).toInt().toShort()
+        }
+    }
+}

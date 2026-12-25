@@ -1,0 +1,133 @@
+package com.davnozdu.openvision
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.net.Uri
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.davnozdu.openvision.camera.GlassesCamera
+import com.davnozdu.openvision.camera.Photo
+import com.davnozdu.openvision.camera.PhoneCamera
+import com.davnozdu.openvision.speech.AudioRoute
+import com.davnozdu.openvision.speech.Listener
+import com.davnozdu.openvision.speech.Speaker
+import com.davnozdu.openvision.speech.SpeechModels
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Keeps the assistant alive with the screen off. */
+class AssistantService : LifecycleService() {
+    private var assistant: Assistant? = null
+    private var listener: Listener? = null
+    private var speaker: Speaker? = null
+    private var route: AudioRoute? = null
+    private var starting = false
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            STOP -> stopSelf()
+            TAP -> assistant?.tap()
+            TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
+            PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
+            else -> if (!starting) { starting = true; begin() }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun begin() {
+        // Android rejects a type whose permission is missing.
+        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (granted(Manifest.permission.CAMERA)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        if (granted(Manifest.permission.BLUETOOTH_CONNECT)) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        try {
+            ServiceCompat.startForeground(this, 1, notification(), type)
+        } catch (e: RuntimeException) { // SecurityException, ForegroundServiceStartNotAllowedException
+            Log.e("AssistantService", "cannot start", e)
+            fail("Android не дал запустить помощника. Откройте приложение и попробуйте снова.")
+            return
+        }
+        Assistant.state.value = AssistantState(stage = Stage.LOADING)
+        lifecycleScope.launch {
+            val models = SpeechModels(this@AssistantService)
+            try {
+                withContext(Dispatchers.IO) { models.unpack() }
+            } catch (e: Exception) {
+                Log.e("AssistantService", "models", e)
+                fail("Не удалось распаковать модели речи: ${e.message}")
+                return@launch
+            }
+            val settings = Settings(this@AssistantService)
+            val audio = AudioRoute(this@AssistantService).also { route = it }
+            val headset = audio.open(settings.glassesMic)
+            val voice = Speaker(lifecycleScope, models, audio.headset).also { speaker = it }
+            voice.voice = settings.voice
+            voice.speed = settings.speedPercent / 100f
+            val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope) else PhoneCamera(this@AssistantService, this@AssistantService)
+            val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { listener?.translate(it) }).also { assistant = it }
+            fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
+            listener = Listener(models, audio.headset,
+                onReady = { main {
+                    val name = headset ?: if (settings.glassesMic) "Телефон (очки не найдены)" else "Телефон"
+                    Assistant.state.update { it.copy(microphone = name) }
+                    brain.start()
+                } },
+                onLive = { main { brain.onLive(it) } },
+                onUtterance = { text, language -> main { brain.onUtterance(text, language) } },
+                onError = { main { fail(it) } })
+        }
+    }
+
+    private fun fail(message: String) {
+        Assistant.state.value = AssistantState(error = message)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        assistant?.close()
+        speaker?.close()
+        listener?.stop()
+        route?.close()
+        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, microphone = "") }
+        super.onDestroy()
+    }
+
+    private fun notification() = NotificationCompat.Builder(this, CHANNEL).also {
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Помощник", NotificationManager.IMPORTANCE_LOW))
+    }.setSmallIcon(R.drawable.ic_glasses).setContentTitle("Помощник слушает").setOngoing(true)
+        .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+        .addAction(0, "Спросить", PendingIntent.getService(this, 2, intent(this, TAP), PendingIntent.FLAG_IMMUTABLE))
+        .addAction(0, "Выключить", PendingIntent.getService(this, 1, intent(this, STOP), PendingIntent.FLAG_IMMUTABLE)).build()
+
+    companion object {
+        private const val CHANNEL = "assistant"
+        private const val STOP = "stop"
+        private const val TAP = "tap"
+        private const val TRANSLATE = "translate"
+        private const val PICTURE = "picture"
+
+        private fun intent(context: Context, action: String?) = Intent(context, AssistantService::class.java).setAction(action)
+        fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, null))
+        fun stop(context: Context) { context.stopService(intent(context, null)) }
+        fun tap(context: Context) { context.startService(intent(context, TAP)) }
+        fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
+        fun show(context: Context, picture: Uri) {
+            context.startService(intent(context, PICTURE).setData(picture).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
+    }
+}

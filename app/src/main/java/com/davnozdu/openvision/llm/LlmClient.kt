@@ -1,0 +1,103 @@
+package com.davnozdu.openvision.llm
+
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class LlmException(message: String) : IOException(message)
+
+/** Any chat with an OpenAI-compatible /chat/completions: Gemini, Claude, OpenAI, OpenRouter, one's own server. */
+class LlmClient(baseUrl: String, private val key: String, private val model: String) {
+    private val base = baseUrl.trim().trimEnd('/')
+
+    /** Streams one reply; [onText] gets the text as it arrives. */
+    suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply {
+        val body = JSONObject().put("model", model).put("stream", true).put("messages", JSONArray(messages))
+        if (tools != null) body.put("tools", tools)
+        return request("$base/chat/completions", body) { connection ->
+            val reply = StreamedReply()
+            connection.inputStream.bufferedReader().use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    currentCoroutineContext().ensureActive()
+                    if (!line.startsWith("data:")) continue
+                    val data = line.substring(5).trim()
+                    if (data == "[DONE]") break
+                    if (data.isEmpty()) continue
+                    val text = reply.accept(JSONObject(data))
+                    if (text.isNotEmpty()) onText(text)
+                }
+            }
+            reply
+        }
+    }
+
+    suspend fun models(): List<String> = request("$base/models", null) { connection ->
+        val list = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).getJSONArray("data")
+        (0 until list.length()).map { list.getJSONObject(it).getString("id").removePrefix("models/") }.sorted()
+    }
+
+    private suspend fun <T> request(url: String, body: JSONObject?, read: suspend (HttpURLConnection) -> T): T = withContext(Dispatchers.IO) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("Authorization", "Bearer $key")
+        try {
+            // Blocking I/O does not notice cancellation: «стоп» closes the socket instead.
+            val code = suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { thread { connection.disconnect() } }
+                try {
+                    if (body != null) {
+                        connection.requestMethod = "POST"
+                        connection.doOutput = true
+                        connection.setRequestProperty("Content-Type", "application/json")
+                        connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                    }
+                    continuation.resume(connection.responseCode)
+                } catch (e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+            }
+            if (code !in 200..299) throw LlmException(explain(code, connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()))
+            read(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun explain(code: Int, body: String): String {
+        val detail = runCatching {
+            val text = body.trim()
+            val root = if (text.startsWith("[")) JSONArray(text).getJSONObject(0) else JSONObject(text)
+            root.optJSONObject("error")?.optString("message") ?: root.optString("message")
+        }.getOrNull().orEmpty().take(200)
+        val reason = when (code) {
+            401, 403 -> "Ключ не подошёл"
+            404 -> "Не найдена модель или адрес"
+            429 -> "Превышен лимит запросов"
+            in 500..599 -> "Сервер ИИ сейчас недоступен"
+            else -> "Ошибка сервера ИИ $code"
+        }
+        return if (detail.isEmpty()) reason else "$reason: $detail"
+    }
+
+    companion object {
+        fun message(role: String, text: String): JSONObject = JSONObject().put("role", role).put("content", text)
+
+        fun image(text: String, jpeg: ByteArray): JSONObject = JSONObject().put("role", "user").put("content", JSONArray()
+            .put(JSONObject().put("type", "text").put("text", text))
+            .put(JSONObject().put("type", "image_url").put("image_url",
+                JSONObject().put("url", "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)))))
+    }
+}

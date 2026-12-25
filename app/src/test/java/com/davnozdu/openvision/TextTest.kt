@@ -1,0 +1,67 @@
+package com.davnozdu.openvision
+
+import com.davnozdu.openvision.text.SentenceSplitter
+import com.davnozdu.openvision.text.SpeechText
+import com.davnozdu.openvision.text.VoiceCommand
+import com.davnozdu.openvision.text.WakePhrase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TextTest {
+    private val wake = WakePhrase(WakePhrase.DEFAULT)
+
+    @Test fun wakePhraseIsCutOff() {
+        assertEquals("Что я вижу?", wake.strip("Окей, очки, что я вижу?"))
+        assertEquals("Включи камеру!", wake.strip("Привет, очки! Включи камеру!"))
+        assertEquals("", wake.strip("Окей, очки."))
+        assertEquals("Который час?", wake.strip("Ну, OK, очки. Который час?"))
+    }
+
+    @Test fun wakePhraseForgivesSmallErrorsOnly() {
+        assertEquals("Стоп", wake.strip("Окей, очкы, стоп"))
+        assertNull(wake.strip("Где мои очки?"))
+        assertNull(wake.strip("Окей, хорошо, пойдём"))
+        assertNull(wake.strip("Я сказал ему окей, очки остались дома"))
+    }
+
+    @Test fun commands() {
+        assertEquals(VoiceCommand.STOP, VoiceCommand.of("Да, стоп."))
+        assertEquals(VoiceCommand.STOP, VoiceCommand.of("Стоп, хватит."))
+        assertNull(VoiceCommand.of("Где находится стоп-кран?"))
+        assertEquals(VoiceCommand.CAMERA_ON, VoiceCommand.of("Включи камеру!"))
+        assertEquals(VoiceCommand.CAMERA_OFF, VoiceCommand.of("Выключи, пожалуйста, камеру"))
+        assertEquals(VoiceCommand.TRANSLATOR_ON, VoiceCommand.of("Включи переводчик."))
+        assertEquals(VoiceCommand.TRANSLATOR_OFF, VoiceCommand.of("Окей, очки, выключи переводчика"))
+        assertNull(VoiceCommand.of("Какую камеру купить?"))
+    }
+
+    @Test fun sentencesComeAsSoonAsTheyEnd() {
+        val s = SentenceSplitter()
+        assertEquals(emptyList<String>(), s.feed("Это кофей"))
+        assertEquals(emptyList<String>(), s.feed("ня."))
+        assertEquals(listOf("Это кофейня."), s.feed(" Она откры"))
+        assertEquals(listOf("Она открыта!"), s.feed("та!\nЗаходите"))
+        assertEquals(listOf("Заходите"), s.finish())
+    }
+
+    @Test fun numbersAndInitialsDoNotEndASentence() {
+        val s = SentenceSplitter()
+        assertEquals(emptyList<String>(), s.feed("В 3.5 км дом А. С. Пушкина"))
+        assertEquals(listOf("В 3.5 км дом А. С. Пушкина"), s.finish())
+    }
+
+    @Test fun endlessPhraseIsCutAtSpace() {
+        val parts = SentenceSplitter(50).run { feed("слово ".repeat(30)) + finish() }
+        assertEquals("слово ".repeat(30).trim(), parts.joinToString(" "))
+        assertEquals(true, parts.all { it.length <= 50 })
+    }
+
+    @Test fun speechTextHasNoMarkupAndNoLatin() {
+        assertEquals("Важно: смотрите сайт.", SpeechText.prepare("**Важно**: смотрите [сайт](https://a.b/c)."))
+        assertEquals("минус 5 градусов", SpeechText.prepare("-5°C"))
+        assertEquals("в 21 30, цена 1500 евро", SpeechText.prepare("в 21:30, цена 1 500 €"))
+        assertEquals("ю эс би", SpeechText.prepare("USB"))
+        assertEquals(false, SpeechText.prepare("Starbucks и Prague Castle").any { it in 'a'..'z' })
+    }
+}

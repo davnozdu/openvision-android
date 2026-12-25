@@ -1,0 +1,14 @@
+.gradle/
+build/
+.cxx/
+local.properties
+.DS_Store
+.tinyasr/
+native-libs/
+app/src/main/assets/*.tzf
+app/src/main/assets/*.bin
+app/src/main/assets/*.onnx
+*.p12
+*.apk
+.idea/
+.claude/
