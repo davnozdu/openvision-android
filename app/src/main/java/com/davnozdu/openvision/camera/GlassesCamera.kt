@@ -133,11 +133,16 @@ class GlassesCamera(
         close()
     }
 
-    /** A separate photo. In full size it is 1.4 MB: 48 seconds over Bluetooth, but 7 in all over Wi-Fi, though the shutter goes a second later.
+    /** A separate photo. In full size it is 1.4 MB: 48 seconds over Bluetooth, but 7 in all over Wi-Fi.
+     * The shutter does not wait for Wi-Fi, which comes up meanwhile and takes over the transfer; a [fine] one waits for it.
      * A [quick] one is small enough for Bluetooth.
      * It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
     override suspend fun captureBest(quick: Boolean, fine: Boolean): Photo {
-        val best = lock.withLock { if (recording != null) null else fullPhoto(!quick && (fine || overWifi), if (quick) PhotoResolution.LARGE else photoSize) }
+        val best = lock.withLock { if (recording != null) null else run {
+            if (quick) fullPhoto(false, PhotoResolution.LARGE) else if (fine || !overWifi) fullPhoto(fine, photoSize)
+            // Should the change of the link spoil it, then once more, with Wi-Fi first.
+            else fullPhoto(false, photoSize, raise = true) ?: fullPhoto(true)
+        } }
         return best ?: capture()
     }
 
@@ -187,7 +192,8 @@ class GlassesCamera(
         } finally { dropCamera() }
     }
 
-    private suspend fun fullPhoto(large: Boolean = true, smaller: PhotoResolution = photoSize): Photo? {
+    /** [large]: Wi-Fi first, then the photo; [raise]: both at once. */
+    private suspend fun fullPhoto(large: Boolean = true, smaller: PhotoResolution = photoSize, raise: Boolean = false): Photo? {
         val began = System.nanoTime()
         fun ms() = (System.nanoTime() - began) / 1_000_000
         checkAccess()
@@ -205,8 +211,16 @@ class GlassesCamera(
             return coroutineScope {
                 val failed = async(start = CoroutineStart.UNDISPATCHED) { photo.errors.first() }
                 val taken = async(start = CoroutineStart.UNDISPATCHED) { photo.photoStream.first() }
-                val coming = launch(start = CoroutineStart.UNDISPATCHED) { photo.transferProgressStream.first(); Log.i(TAG, "photo: taken after ${ms()} ms") }
-                val data = withTimeoutOrNull(FULL_PHOTO_MS) {
+                val coming = launch(start = CoroutineStart.UNDISPATCHED) { 
+                    var quarter = -1
+                    photo.transferProgressStream.collect { p ->
+                        if (quarter < 0) Log.i(TAG, "photo: taken after ${ms()} ms")
+                        val now = (p.fraction * 4).toInt()
+                        if (now > quarter) { quarter = now; Log.i(TAG, "photo: ${p.bytesReceived} of ${p.totalBytes} bytes after ${ms()} ms") }
+                    }
+                }
+                val raising = if (!raise) null else async { WifiLink.open(current).also { Log.i(TAG, "photo: Wi-Fi ${if (it != null) "up" else "not up"} after ${ms()} ms") } }
+                val data = try { withTimeoutOrNull(FULL_PHOTO_MS) {
                     val ready = async { photo.state.first { it == PhotoState.STARTED } }
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
                     if (!started) { ready.cancel(); null } else {
@@ -218,11 +232,14 @@ class GlassesCamera(
                         if (usual || !PhotoTuning.capture(photo, size, wanted, denoise, straighten)) photo.capturePhoto(size, wanted)
                         select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
+                } } finally {
+                    // Still on its way up: it lets go of the link itself when cancelled.
+                    raising?.let { if (it.isCompleted && !it.isCancelled) it.await()?.close() else it.cancel() }
                 }
                 if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
                 failed.cancel(); taken.cancel(); coming.cancel()
                 data?.let {
-                    Log.i(TAG, "photo: ${it.imageData.size} bytes in ${ms()} ms, ${if (large) "FULL" else "$smaller"}, ${if (fast) "Wi-Fi" else "Bluetooth"}")
+                    Log.i(TAG, "photo: ${it.imageData.size} bytes in ${ms()} ms, ${if (large) "FULL" else "$smaller"}, ${if (fast) "Wi-Fi first" else if (raise) "Wi-Fi meanwhile" else "Bluetooth"}")
                     val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
                     val whole = Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
                     withContext(Dispatchers.Default) { try { whole.closer(closer) } catch (e: IOException) { Log.w(TAG, "photo stays whole", e); whole } }
