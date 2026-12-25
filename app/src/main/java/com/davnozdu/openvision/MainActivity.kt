@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
         if (watching != null || !allowed(Manifest.permission.BLUETOOTH_CONNECT)) return
         Wearables.initialize(applicationContext)
         SoundService.refresh(this)
+        GestureService.refresh(this)
         watching = lifecycleScope.launch {
             Wearables.registrationState.collect {
                 glassesReady = it == RegistrationState.REGISTERED

@@ -50,7 +50,9 @@ class Settings(context: Context) {
     val photoCloser get() = if (closePhoto) 1.5f else 1f
     /** Recordings in 1080×1920 at 24 frames instead of 720×1280 at 30. */
     var sharpVideo by flag("sharp_video", false)
-    var callee by text("callee", "ochki")
+    /** Whom two and three taps on the temple call, see [GestureService]. */
+    var twoTaps by text("two_taps", "player")
+    var threeTaps by text("three_taps", "gemini")
     /** How the sound of other apps is shaped while it plays in the glasses, see [SoundService]. */
     var sound by text("sound", "off")
     var glassesCamera by flag("glasses_camera", true)

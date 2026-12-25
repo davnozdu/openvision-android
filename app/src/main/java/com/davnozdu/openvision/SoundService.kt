@@ -119,6 +119,8 @@ class SoundService : LifecycleService() {
 /** The glasses come and go; the shaping of the sound starts by itself. */
 class GlassesReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == BluetoothDevice.ACTION_ACL_CONNECTED && SoundService.mode(Settings(context)) != SoundService.Mode.OFF) SoundService.refresh(context)
+        if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED) return
+        if (SoundService.mode(Settings(context)) != SoundService.Mode.OFF) SoundService.refresh(context)
+        GestureService.refresh(context)
     }
 }

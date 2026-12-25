@@ -52,6 +52,7 @@ import android.content.Intent
 import android.net.Uri
 import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.Callee
+import com.davnozdu.openvision.GestureService
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.llm.LlmClient
@@ -61,7 +62,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -79,6 +80,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.GLASSES -> Glasses(settings, glasses, actions)
                 Page.TALK -> Talk(settings)
                 Page.SOUND -> Sound(settings)
+                Page.GESTURES -> Gestures(settings)
                 Page.VOICE -> Voice(settings)
                 Page.SEARCH -> {
                     Note("Для новостей, погоды, цен и отзывов нужен ключ Tavily. Его дают бесплатно на tavily.com, с месячным лимитом. Без ключа помощник находит только справочные факты.")
@@ -89,7 +91,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT && page != Page.SOUND) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -117,7 +119,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Divider()
         Item(Icons.Speaker, "Голос помощника", NativeTts.VOICES.getOrNull(settings.voice)?.second.orEmpty()) { open(Page.VOICE) }
     }
-    Title("Звук")
+    Title("Управление и звук")
+    Card { Item(Icons.Glasses, "Жесты на очках", Callee.of(settings.threeTaps).title) { open(Page.GESTURES) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
     Card { Item(Icons.Info, "Версия", BuildConfig.VERSION_NAME, onClick = null) }
@@ -196,6 +199,32 @@ private fun Sound(settings: Settings) {
 }
 
 @Composable
+private fun Gestures(settings: Settings) {
+    val context = LocalContext.current
+    if (!GestureService.allowed(context)) Note("Жестам нужно разрешение. Его выдаёт модуль «Очки: камера для ИИ» после перезагрузки или компьютер: adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER")
+    @Composable fun choice(title: String, now: String, save: (String) -> Unit) {
+        var chosen by remember { mutableStateOf(Callee.of(now)) }
+        Title(title)
+        Card {
+            Callee.entries.forEachIndexed { i, c ->
+                if (i > 0) Divider()
+                Row(Modifier.fillMaxWidth().selectable(chosen == c, role = Role.RadioButton) {
+                    chosen = c; save(c.id); GestureService.refresh(context)
+                    if (c != Callee.PLAYER && !android.provider.Settings.canDrawOverlays(context))
+                        context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text(c.title)
+                    if (chosen == c) Icon(Icons.Check, null, tint = Palette.Accent)
+                }
+            }
+        }
+    }
+    choice("Три касания дужки", settings.threeTaps) { settings.threeTaps = it }
+    choice("Два касания дужки", settings.twoTaps) { settings.twoTaps = it }
+    Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Очкам» показываться поверх других приложений.")
+}
+
+@Composable
 private fun Talk(settings: Settings) {
     var always by remember { mutableStateOf(settings.alwaysListen) }
     Card { Toggle("Ждать обращения голосом", always) { always = it; settings.alwaysListen = it } }
@@ -205,23 +234,6 @@ private fun Talk(settings: Settings) {
         Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
         Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
     }
-    val context = LocalContext.current
-    var callee by remember { mutableStateOf(Callee.of(settings)) }
-    Title("Касание очков вызывает")
-    Card {
-        Callee.entries.forEachIndexed { i, c ->
-            if (i > 0) Divider()
-            Row(Modifier.fillMaxWidth().selectable(callee == c, role = Role.RadioButton) {
-                callee = c; settings.callee = c.id
-                if (c != Callee.OCHKI && !android.provider.Settings.canDrawOverlays(context))
-                    context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-            }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text(c.title)
-                if (callee == c) Icon(Icons.Check, null, tint = Palette.Accent)
-            }
-        }
-    }
-    Note("Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Очкам» показываться поверх других приложений.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
     Card {
         Column(Modifier.padding(16.dp)) {

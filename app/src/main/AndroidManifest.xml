@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- To open Gemini or ChatGPT at a touch of the glasses while the phone is in the pocket -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Two and three taps on the glasses; given by the root module or adb, see GestureService -->
+    <uses-permission android:name="android.permission.SET_MEDIA_KEY_LISTENER" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -54,6 +56,7 @@
             <intent-filter><action android:name="android.bluetooth.device.action.ACL_CONNECTED" /></intent-filter>
         </receiver>
         <service android:name=".SoundService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <service android:name=".GestureService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".FeedService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <service android:name=".AssistantService" android:exported="false" android:foregroundServiceType="microphone|camera|connectedDevice" />
     </application>

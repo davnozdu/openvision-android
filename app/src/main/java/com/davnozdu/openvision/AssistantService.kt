@@ -100,9 +100,8 @@ class AssistantService : LifecycleService() {
             // A tap on the touchpad arrives as the headset's play/pause button.
             buttons = MediaSession(this@AssistantService, "buttons").apply {
                 setCallback(object : MediaSession.Callback() {
-                    override fun onPlay() = touched()
-                    override fun onPause() = touched()
-                    private fun touched() { if (Assistant.state.value.stage != Stage.WAITING || !Callee.of(settings).call(this@AssistantService)) brain.tap() }
+                    override fun onPlay() = brain.tap()
+                    override fun onPause() = brain.tap()
                 })
                 setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
                     .setState(PlaybackState.STATE_PLAYING, 0, 1f).build())

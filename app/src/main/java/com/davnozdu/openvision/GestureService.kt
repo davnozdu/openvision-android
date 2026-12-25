@@ -1,0 +1,110 @@
+package com.davnozdu.openvision
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.session.MediaSessionManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+
+/** Taps on the temple reach the phone as a player's buttons: one is play or pause, two the next track, three the previous one.
+ * Android lets one app see them before the player does; two and three taps can so call an assistant. Costs no battery: it only waits.
+ * The permission for it is given once by the root module or from a computer:
+ * adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER */
+class GestureService : LifecycleService() {
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private var started = false
+    private var listening = false
+    /** The release of a button goes where its press went. */
+    private var taken = 0
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = look()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = look()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("gestures", "Жесты на очках", NotificationManager.IMPORTANCE_MIN))
+        val note = NotificationCompat.Builder(this, "gestures").setSmallIcon(R.drawable.ic_glasses).setOngoing(true).setContentTitle("Жесты на очках включены").build()
+        try {
+            ServiceCompat.startForeground(this, 5, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
+        if (!started) { started = true; audio.registerAudioDeviceCallback(devices, null) } else look()
+        return START_STICKY
+    }
+
+    /** Without the glasses the buttons of other headphones and of a car stay as they are. */
+    private fun look() {
+        val near = SoundService.glasses(audio)
+        if (near != listening) listening = listen(near) && near
+    }
+
+    private fun listen(on: Boolean): Boolean = try {
+        val type = Class.forName("android.media.session.MediaSessionManager\$OnMediaKeyListener")
+        val listener = if (!on) null else Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { self, method, args ->
+            when (method.name) {
+                "onMediaKey" -> pressed(args[0] as KeyEvent)
+                "hashCode" -> System.identityHashCode(self)
+                "equals" -> self === args[0]
+                else -> "gestures"
+            }
+        }
+        MediaSessionManager::class.java.getMethod("setOnMediaKeyListener", type, Handler::class.java)
+            .invoke(getSystemService(MediaSessionManager::class.java), listener, Handler(Looper.getMainLooper()))
+        Log.i(TAG, "listening: $on")
+        true
+    } catch (e: InvocationTargetException) { Log.w(TAG, "not allowed", e.targetException); false
+    } catch (e: ReflectiveOperationException) { Log.w(TAG, "Android has no such thing", e); false }
+
+    /** true: the player does not get it. */
+    private fun pressed(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return (event.keyCode == taken).also { if (it) taken = 0 }
+        val settings = Settings(this)
+        val callee = when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_NEXT -> Callee.of(settings.twoTaps)
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> Callee.of(settings.threeTaps)
+            else -> Callee.PLAYER
+        }
+        Log.i(TAG, "${KeyEvent.keyCodeToString(event.keyCode)}: ${callee.id}")
+        if (callee == Callee.PLAYER) return false
+        taken = event.keyCode
+        if (event.repeatCount == 0) callee.call(this)
+        return true
+    }
+
+    override fun onDestroy() {
+        if (started) audio.unregisterAudioDeviceCallback(devices)
+        if (listening) listen(false)
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "GestureService"
+
+        fun allowed(context: Context) = context.checkSelfPermission("android.permission.SET_MEDIA_KEY_LISTENER") == PackageManager.PERMISSION_GRANTED
+
+        /** After a change in the settings, or when the glasses appear. */
+        fun refresh(context: Context) {
+            val settings = Settings(context)
+            val intent = Intent(context, GestureService::class.java)
+            val wanted = Callee.of(settings.twoTaps) != Callee.PLAYER || Callee.of(settings.threeTaps) != Callee.PLAYER
+            if (!wanted || !allowed(context) || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) { context.stopService(intent); return }
+            try { ContextCompat.startForegroundService(context, intent) } catch (e: RuntimeException) { Log.w(TAG, "not now", e) }
+        }
+    }
+}
