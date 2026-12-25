@@ -40,9 +40,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -385,6 +387,12 @@ class Assistant(
         run {
             if (local != null && inTime { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
+            if (later(text)) {
+                say(if (LocalCommand.last(text)) "Снимок ещё идёт с очков. Посмотрю и отвечу." else "Снимаю. Посмотрю и отвечу.")
+                answerLater(text)
+                fulfilled = true
+                return@run
+            }
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
             converse(text) { delta ->
@@ -493,14 +501,12 @@ class Assistant(
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет." }
             closeCameraLater()
             if (trouble.isEmpty()) return@launch
-            answer?.join()
-            fulfilled = true
-            speak(trouble)
+            aloud(trouble)
         }
     }
 
-    private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false): Photo {
-        withTimeoutOrNull(limit) { if (best) eye.captureBest(limit == PHOTO_MS, fine) else eye.capture() }?.let { return it }
+    private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, quick: Boolean = limit == PHOTO_MS): Photo {
+        withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { return it }
         Log.w(TAG, "no photo in time")
         if (recorder == null) eye.close()
         throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
@@ -512,14 +518,48 @@ class Assistant(
         return withContext(Dispatchers.IO) { Photo.last(context) } ?: throw CameraException("Снимков с очков в галерее пока нет")
     }
 
-    /** Taken before the AI is asked, which would otherwise ask for it and be asked again. */
-    private suspend fun seen(question: String): Photo {
-        speaker.chime()
-        cameraIdle?.cancel()
-        val photo = shoot(lens(LocalCommand.lens(question).second), true)
-        closeCameraLater()
-        scope.launch(Dispatchers.IO) { try { photo.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
-        return photo
+    /** Only for a picture that is not there yet: nobody stands and waits for it. */
+    private fun later(question: String) = settings.ready && !state.value.cameraOn && picture == null &&
+        (LocalCommand.look(question) || LocalCommand.last(question) && shooting?.isActive == true)
+
+    /** The picture, the question to the AI and its answer, all aside; she speaks up when it is ready and nobody else is speaking. */
+    private fun answerLater(question: String) {
+        val fresh = !LocalCommand.last(question)
+        val before = shooting
+        if (fresh) cameraIdle?.cancel()
+        val taking = if (!fresh) null else scope.async {
+            shoot(lens(LocalCommand.lens(question).second), true, ASIDE_MS, quick = true).also { taken ->
+                closeCameraLater()
+                withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
+            }
+        }
+        if (taking != null) shooting = taking
+        scope.launch {
+            val said = StringBuilder()
+            val began = SystemClock.elapsedRealtime()
+            try {
+                val photo = if (taking != null) taking.await() else { before?.join(); last() }
+                Log.i(TAG, "picture for the question after ${SystemClock.elapsedRealtime() - began} ms")
+                if (withTimeoutOrNull(ASIDE_MS) { converse(question, photo) { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
+            } catch (e: CameraException) { said.clear(); said.append(e.message.orEmpty())
+            } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); said.clear(); said.append("Про снимок ответить не получилось: нет связи с ИИ.")
+            } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); said.clear(); said.append("Про снимок ответить не получилось.")
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); said.clear(); said.append("Камера очков не отвечает, снимка нет.") }
+            Log.i(TAG, "answer about the picture after ${SystemClock.elapsedRealtime() - began} ms")
+            if (said.isNotBlank()) aloud(said.toString())
+        }
+    }
+
+    /** Something that was got ready aside: after whoever is speaking now, and then the microphone stays closed. */
+    private suspend fun aloud(text: String) {
+        withTimeoutOrNull(ALOUD_MS) { state.first { !busy() && it.live.isEmpty() } }
+        run {
+            fulfilled = true
+            line(false, text)
+            state.update { it.copy(stage = Stage.SPEAKING) }
+            val splitter = SentenceSplitter()
+            (splitter.feed(text) + splitter.finish()).forEach { speaker.say(SpeechText.prepare(it)) }
+        }
     }
 
     /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */
@@ -674,15 +714,15 @@ class Assistant(
         try { History.save(context, Conversation(startedAt, lines), settings.keepTalks) } catch (e: IOException) { Log.w(TAG, "history not saved", e) }
     }
 
-    private suspend fun converse(question: String, onText: (String) -> Unit) {
+    private suspend fun converse(question: String, photo: Photo? = null, onText: (String) -> Unit) {
         if (noKey()) return
         tools.phone.heard(question)
         val talk = startedAt
         try {
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
-        val shown = picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else if (LocalCommand.look(question)) seen(question) else null
-        picture = null
+        val shown = photo ?: picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else null
+        if (photo == null) picture = null
         if (shown != null) keep(shown, false)
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
         for (step in 1..MAX_STEPS) {
@@ -692,15 +732,15 @@ class Assistant(
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
             if (reply.content.isNotBlank()) onText("\n")
-            var photo: Photo? = null
+            var snap: Photo? = null
             var detailed = false
             for (call in calls) {
                 val result = try {
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        photo = photo ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { shoot(it, save || detailed) }.also { closeCameraLater() }
-                        if (save) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
+                        snap = snap ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { shoot(it, save || detailed) }.also { closeCameraLater() }
+                        if (save) { withContext(Dispatchers.IO) { snap!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
                 } catch (e: IOException) { "Не получилось: ${e.message}" }
@@ -714,7 +754,7 @@ class Assistant(
                 }
                 turn += JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", result)
             }
-            photo?.let { keep(it, detailed); turn += image("Снимок с камеры:", it, detailed) }
+            snap?.let { keep(it, detailed); turn += image("Снимок с камеры:", it, detailed) }
         }
         history += turn
         trimHistory()
@@ -833,6 +873,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L
         private const val ASIDE_MS = 25_000L
+        private const val ALOUD_MS = 30_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6
