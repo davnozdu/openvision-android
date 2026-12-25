@@ -40,6 +40,7 @@ final class Phrase {
     static void install(ParcelFileDescriptor root) {
         Phrase phrase = new Phrase(root);
         Captures.install(() -> phrase.allowed('i'));
+        Station.install();
         Thread t = new Thread(phrase::watch, "ochki-phrase");
         t.setDaemon(true);
         t.start();
