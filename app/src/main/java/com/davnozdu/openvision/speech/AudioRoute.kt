@@ -19,10 +19,11 @@ class AudioRoute(private val context: Context, private val hungUp: () -> Unit) {
     /** For the glasses a talk is a call, and a touch of them hangs up. Only the system sends this. */
     private val calls = object : BroadcastReceiver() {
         private var connected = false
-        override fun onReceive(context: Context, intent: Intent) = when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, 0)) {
-            BluetoothHeadset.STATE_AUDIO_CONNECTED -> connected = true
-            BluetoothHeadset.STATE_AUDIO_DISCONNECTED -> if (connected) { connected = false; hungUp() } else Unit
-            else -> Unit
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, 0)) {
+                BluetoothHeadset.STATE_AUDIO_CONNECTED -> connected = true
+                BluetoothHeadset.STATE_AUDIO_DISCONNECTED -> if (connected) { connected = false; hungUp() }
+            }
         }
     }
 
