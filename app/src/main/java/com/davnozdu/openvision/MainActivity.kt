@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         connectSdk()
         Updates.schedule(this)
+        if (Settings(this).stay && Assistant.state.value.stage == Stage.OFF && allowed(Manifest.permission.RECORD_AUDIO)) AssistantService.start(this)
         val actions = Actions(::power, { AssistantService.tap(this) }, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
             { AssistantService.record(this) }, { AssistantService.translate(this) }, { AssistantService.camera(this) },
             viewfinder = {
@@ -106,7 +107,7 @@ class MainActivity : ComponentActivity() {
     private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
     private fun power() {
-        if (Assistant.state.value.stage != Stage.OFF) { AssistantService.stop(this); return }
+        if (Assistant.state.value.stage != Stage.OFF) { Settings(this).stay = false; AssistantService.stop(this); return }
         val wanted = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS)
         permissions.launch(wanted.filterNot(::allowed).toTypedArray())
     }

@@ -141,8 +141,8 @@ class UpdateJob : JobService() {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            // The new version goes on where the old one was closed.
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED || intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            // Goes on where it was closed by a new version or a restart of the phone.
             GestureService.refresh(context)
             SoundService.refresh(context)
             Updates.schedule(context)

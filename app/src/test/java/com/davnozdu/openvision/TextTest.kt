@@ -1,5 +1,6 @@
 package com.davnozdu.openvision
 
+import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.VoiceCommand
@@ -26,6 +27,13 @@ class TextTest {
         assertEquals("Переведи вывеску.", wake.strip("Рая, переведи вывеску."))
         assertNull(wake.strip("Мы купили это в раю"))
         assertNull(wake.strip("Я сказал ему окей, очки остались дома"))
+    }
+
+    @Test fun anotherAssistantByName() {
+        assertEquals(AssistantName.GEMINI, AssistantName.of("Позови Джимине."))
+        assertEquals(AssistantName.CHATGPT, AssistantName.of("Чат ГПТ"))
+        assertNull(AssistantName.of("Что такое джемини?"))
+        assertNull(AssistantName.of("Открой чат с мамой"))
     }
 
     @Test fun commands() {

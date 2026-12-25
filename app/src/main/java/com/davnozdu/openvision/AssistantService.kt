@@ -25,6 +25,10 @@ import com.davnozdu.openvision.speech.Listener
 import com.davnozdu.openvision.speech.SoundFocus
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.speech.SpeechModels
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -54,7 +58,7 @@ class AssistantService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
-            STOP -> stopSelf()
+            STOP -> { Settings(this).stay = false; stopSelf() }
             TAP -> assistant?.tap()
             RECORD -> assistant?.record(!Assistant.state.value.recording)
             CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
@@ -62,7 +66,8 @@ class AssistantService : LifecycleService() {
             REMIND -> assistant?.remind(intent.getStringExtra(TEXT).orEmpty())
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
-            else -> if (!starting) { starting = true; listenAtOnce = intent?.getBooleanExtra(LISTEN, false) == true; begin() }
+            // Called while it is there already: a call is a tap.
+            else -> if (starting) { if (intent?.getBooleanExtra(LISTEN, false) == true) assistant?.let { if (Assistant.state.value.stage == Stage.WAITING) it.tap() } ?: run { listenAtOnce = true } } else { starting = true; listenAtOnce = intent?.getBooleanExtra(LISTEN, false) == true; begin() }
         }
         return START_NOT_STICKY
     }
@@ -82,6 +87,7 @@ class AssistantService : LifecycleService() {
             return
         }
         Assistant.state.value = AssistantState(stage = Stage.LOADING)
+        Settings(this).stay = true
         lifecycleScope.launch {
             val models = SpeechModels(this@AssistantService)
             try {
@@ -197,6 +203,20 @@ class AssistantService : LifecycleService() {
         private fun intent(context: Context, action: String?) = Intent(context, AssistantService::class.java).setAction(action)
         fun start(context: Context, listen: Boolean = false) { ContextCompat.startForegroundService(context, intent(context, null).putExtra(LISTEN, listen)) }
         fun stop(context: Context) { context.stopService(intent(context, null)) }
+        /** From the background Android gives no microphone to a service that the app itself starts, but it does to one started by
+         * the root module, which waits for a word in this file: «listen», or «stay» to be there and be silent. */
+        fun wake(context: Context, listen: Boolean) {
+            word(context, if (listen) "listen" else "stay")
+            // Without the module it is worth a try: a visible app may.
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (Assistant.state.value.stage == Stage.OFF) try { start(context, listen) } catch (e: RuntimeException) { Log.i("AssistantService", "not from the background", e) }
+            }, 2500)
+        }
+        /** The module can wait only for a file that exists. */
+        fun prepare(context: Context) { if (!File(context.filesDir, "call").exists()) word(context, "none") }
+        private fun word(context: Context, word: String) {
+            try { File(context.filesDir, "call").writeText(word) } catch (e: IOException) { Log.w("AssistantService", "no word to the module", e) }
+        }
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
         fun record(context: Context) { context.startService(intent(context, RECORD)) }

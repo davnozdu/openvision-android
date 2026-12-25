@@ -21,7 +21,7 @@ enum class Callee(val id: String, val title: String, private val open: Intent?) 
             when {
                 open != null -> context.startActivity(Intent(open).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 this == OCHKI && Assistant.state.value.stage != Stage.OFF -> AssistantService.tap(context)
-                this == OCHKI -> AssistantService.start(context, listen = true)
+                this == OCHKI -> AssistantService.wake(context, listen = true)
             }
         } catch (e: ActivityNotFoundException) { Log.w("Callee", "no $id", e) } catch (e: RuntimeException) { Log.w("Callee", "$id refused", e) }
     }

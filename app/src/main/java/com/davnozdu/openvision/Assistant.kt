@@ -12,6 +12,7 @@ import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
+import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import com.davnozdu.openvision.tools.Tools
@@ -181,7 +182,25 @@ class Assistant(
         keepListening()
     }
 
+    /** «Позови Джемини»: the glasses' microphone must be free before the other one takes it. */
+    private fun hand(callee: Callee) {
+        interrupt()
+        window?.cancel()
+        microphone(false)
+        state.update { it.copy(stage = Stage.WAITING, live = "") }
+        scope.launch {
+            delay(700)
+            try { GestureService.hand(context, callee) } catch (e: RuntimeException) { Log.w(TAG, "not handed over", e) }
+            if (settings.alwaysListen) { delay(60_000); if (state.value.stage == Stage.WAITING) microphone(true) }
+        }
+    }
+
     private fun handle(text: String) {
+        when (AssistantName.of(text)) {
+            AssistantName.GEMINI -> { hand(Callee.GEMINI); return }
+            AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
+            null -> Unit
+        }
         when (VoiceCommand.of(text)) {
             VoiceCommand.STOP -> { interrupt(); return }
             VoiceCommand.LOUDER -> { volume(true); return }

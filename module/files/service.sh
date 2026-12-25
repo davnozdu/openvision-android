@@ -4,6 +4,9 @@ APP=com.davnozdu.openvision
 META=com.facebook.stella
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done
 pm grant $APP android.permission.SET_MEDIA_KEY_LISTENER
+# The assistant must be there when it is called: Android may not put it to sleep to save the battery.
+cmd deviceidle whitelist +$APP >/dev/null
+cmd appops set $APP RUN_ANY_IN_BACKGROUND allow
 
 # An assistant called from the glasses works only on a phone that is awake. In a pocket its display need not shine:
 # «Рая» writes a word into its own file. Waiting for it costs nothing.
@@ -17,6 +20,20 @@ screen() {
                 sleep) dumpsys power | grep -q 'mWakefulness=Awake' && input keyevent KEYCODE_POWER; sleep 0.5; cmd display power-reset 0 ;;
                 light) cmd display power-reset 0 ;;
             esac
+        done
+        sleep 10
+    done
+}
+
+# Android lets the microphone be opened from a pocket only by a service that the system started, not by one the app did.
+call() {
+    file=/data/data/$APP/files/call
+    while true; do
+        [ -f $file ] && inotifyd - $file:w 2>/dev/null | while read -r _; do
+            case "$(cat $file)" in
+                listen) am start-foreground-service --user 0 -n $APP/.AssistantService --ez listen true ;;
+                stay) am start-foreground-service --user 0 -n $APP/.AssistantService ;;
+            esac >/dev/null 2>&1
         done
         sleep 10
     done
@@ -40,4 +57,5 @@ phrase() {
 }
 
 screen &
+call &
 phrase &

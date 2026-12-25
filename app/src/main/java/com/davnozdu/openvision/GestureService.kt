@@ -63,7 +63,11 @@ class GestureService : LifecycleService() {
             // Only the system and root may say it.
             ContextCompat.registerReceiver(this, phrase, IntentFilter(HEY_META), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
             audio.registerAudioDeviceCallback(devices, null)
+            AssistantService.prepare(this)
+            // After a restart of the phone or of the app the assistant is back without being asked.
+            if (Settings(this).stay && Assistant.state.value.stage == Stage.OFF) AssistantService.wake(this, listen = false)
         } else look()
+        intent?.getStringExtra(CALLEE)?.let { call(Callee.of(it), 0) }
         return START_STICKY
     }
 
@@ -135,6 +139,9 @@ class GestureService : LifecycleService() {
 
     companion object {
         private const val TAG = "GestureService"
+        private const val CALLEE = "callee"
+        /** From the assistant to another one, by name. */
+        fun hand(context: Context, callee: Callee) = ContextCompat.startForegroundService(context, Intent(context, GestureService::class.java).putExtra(CALLEE, callee.id))
         private const val HEY_META = "com.davnozdu.openvision.HEY_META"
         private const val SLOW_MS = 1500L
         private val ONCE = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)

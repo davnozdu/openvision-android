@@ -65,7 +65,9 @@ class Settings(context: Context) {
     var twoTaps by text("two_taps", "player")
     var threeTaps by text("three_taps", "gemini")
     /** The glasses themselves wait for the phrase; the root module sees that they heard it. */
-    var heyMeta by text("hey_meta", "gemini")
+    var heyMeta by text("hey_meta", "ochki")
+    /** Its owner turned the assistant on and has not turned it off: it comes back by itself. */
+    var stay by flag("stay", false)
     /** How the sound of other apps is shaped while it plays in the glasses, see [SoundService]. */
     var sound by text("sound", "off")
     var autoUpdate by flag("auto_update", true)
