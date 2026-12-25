@@ -1,6 +1,7 @@
 package com.davnozdu.openvision.camera
 
 import android.graphics.Bitmap
+import android.util.Log
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.addCamera
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -98,9 +100,7 @@ class GlassesCamera(
         if (recording != null) throw CameraException("Запись на паузе, коснитесь очков, чтобы продолжить")
         close()
         lastError = null
-        var status: PermissionStatus? = null
-        Wearables.checkPermissionStatus(Permission.CAMERA).fold(onSuccess = { status = it }, onFailure = { error, _ -> lastError = error.description })
-        if (status != PermissionStatus.Granted) throw CameraException("Нет доступа к камере очков, разрешите его в приложении" + reason(lastError))
+        checkAccess()
 
         var created: DeviceSession? = null
         Wearables.createSession(AutoDeviceSelector()).fold(onSuccess = { created = it }, onFailure = { error, _ -> lastError = error.description })
@@ -127,6 +127,21 @@ class GlassesCamera(
         return opened
     }
 
+    /** The grant is kept in the glasses: until the link to them is up the question fails or times out, which is not a refusal. */
+    private suspend fun checkAccess() {
+        for (attempt in 1..ACCESS_ATTEMPTS) {
+            var status: PermissionStatus? = null
+            Wearables.checkPermissionStatus(Permission.CAMERA).fold(onSuccess = { status = it },
+                onFailure = { error, _ -> lastError = error.description; Log.w(TAG, "access check $attempt: ${error.description}") })
+            when (status) {
+                PermissionStatus.Granted -> { lastError = null; return }
+                PermissionStatus.Denied -> throw CameraException("Камера очков не разрешена. Откройте Настройки, Очки, Доступ к камере")
+                else -> delay(1000)
+            }
+        }
+        throw CameraException("Очки не отвечают. Наденьте их и попробуйте ещё раз" + reason(lastError))
+    }
+
     private fun reason(text: String?) = if (text.isNullOrBlank()) "" else ". $text"
 
     override fun close() {
@@ -136,6 +151,8 @@ class GlassesCamera(
     }
 
     private companion object {
+        const val TAG = "GlassesCamera"
+        const val ACCESS_ATTEMPTS = 3
         const val CONNECT_MS = 15_000L
         const val CAPTURE_MS = 12_000L
     }

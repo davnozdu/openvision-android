@@ -38,6 +38,8 @@ class MainActivity : ComponentActivity() {
         if (allowed(Manifest.permission.RECORD_AUDIO)) AssistantService.start(this)
         else Assistant.state.value = AssistantState(error = "Без доступа к микрофону помощник не услышит вас.")
     }
+    /** «Подключить» needs only Bluetooth and must not switch the assistant on. */
+    private val bluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { connectSdk(); if (watching != null) register() }
     private val glassesPermission = registerForActivityResult(Wearables.RequestPermissionContract()) { result ->
         glasses = if (result.getOrDefault(PermissionStatus.Denied) == PermissionStatus.Granted) "Камера очков разрешена" else "Камера очков не разрешена"
     }
@@ -83,7 +85,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun register() {
-        if (watching == null) { permissions.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT)); return }
+        if (watching == null) { bluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT); return }
         Wearables.startRegistration(this)
     }
 }
