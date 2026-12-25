@@ -63,6 +63,23 @@ phrase() {
     done
 }
 
+# The owner left the assistant on, so it is there: after a restart of the phone, after Android or a swipe closed it.
+# «Выключить» in the app is respected. A look once in a while costs nothing; the phone is not woken for it.
+# If Android refuses, the tries become rarer.
+keep() {
+    seen= wait=10
+    while true; do
+        pid=$(pidof $APP)
+        # The settings can be read only after the first unlocking. The same process as before needs no closer look.
+        if { [ -z "$pid" ] || [ "$pid" != "$seen" ]; } && grep -q 'name="stay" value="true"' /data/data/$APP/shared_prefs/settings.xml 2>/dev/null; then
+            if dumpsys activity services $APP/.AssistantService | grep -q isForeground=true; then seen=$pid wait=10
+            else am start-foreground-service --user 0 -n $APP/.AssistantService >/dev/null 2>&1; sleep $wait; [ $wait -ge 600 ] || wait=$((wait * 2)); continue; fi
+        fi
+        sleep 20
+    done
+}
+
 screen &
 call &
 phrase &
+keep &

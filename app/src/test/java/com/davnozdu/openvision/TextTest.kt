@@ -241,7 +241,7 @@ class TextTest {
     }
 
     @Test fun aPhotoIsKnownEvenWhenMisheard() {
-        assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай ходу."))
+        for (t in listOf("Сделай ходу.", "Сделай хода.")) assertEquals(t, LocalCommand.Photo(), LocalCommand.of(t))
         for (t in listOf("Сделай ход", "Ходу", "Сделай ходу конём")) assertNull(t, LocalCommand.of(t))
         assertNull(LocalCommand.lens("Сделай ходу").second)
         assertEquals(true, LocalCommand.lens("Сними это на телефон").second)
