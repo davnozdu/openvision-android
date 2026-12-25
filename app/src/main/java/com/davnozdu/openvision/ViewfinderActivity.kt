@@ -60,6 +60,7 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         smooth = !intent.getBooleanExtra("sharp", false)
         if (intent.hasExtra("wifi")) GlassesCamera.wifi = intent.getBooleanExtra("wifi", true)
         intent.getIntExtra("kbit", 0).let { if (it in 250..20_000) { GlassesCamera.bitrate = it * 1000; GlassesCamera.wifiBitrate = it * 1000 } }
+        GlassesCamera.rate = intent.getIntExtra("fps", 0)
         intent.getIntExtra("wide", 0).let { if (it in 200..4000) GlassesCamera.size = it to intent.getIntExtra("high", it * 16 / 9) }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {

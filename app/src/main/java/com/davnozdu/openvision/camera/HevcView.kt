@@ -17,11 +17,13 @@ class HevcView(private val surface: Surface) : AutoCloseable {
     private var bytes = 0
     private var lastArrival = 0L
     private var longestGap = 0L
+    private var lastShot = 0L
+    private val steps = mutableListOf<Int>()
     private val info = MediaCodec.BufferInfo()
 
     @Synchronized fun show(frame: ByteArray, width: Int, height: Int, timeUs: Long, isConfig: Boolean) {
         val now = System.nanoTime() / 1000
-        if (!isConfig) count(frame.size, now)
+        if (!isConfig) count(frame.size, now, timeUs)
         try {
             val decoder = codec ?: MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC).also {
                 codec = it
@@ -51,14 +53,17 @@ class HevcView(private val surface: Surface) : AutoCloseable {
     }
 
     /** Once a second, how the link is doing. */
-    private fun count(size: Int, now: Long) {
+    private fun count(size: Int, now: Long, shotUs: Long) {
+        if (lastShot != 0L) steps += ((shotUs - lastShot + 500) / 1000).toInt()
+        lastShot = shotUs
         if (lastArrival != 0L) longestGap = maxOf(longestGap, now - lastArrival)
         lastArrival = now
         if (secondStart == 0L) secondStart = now
         arrived++; bytes += size
         val passed = now - secondStart
         if (passed < 1_000_000) return
-        Log.i("HevcView", "${arrived * 1_000_000L / passed} fps, ${bytes * 8_000L / passed} kbit/s, longest gap ${longestGap / 1000} ms, held ${pacer.holdUs / 1000} ms")
+        Log.i("HevcView", "${arrived * 1_000_000L / passed} fps, ${bytes * 8_000L / passed} kbit/s, longest gap ${longestGap / 1000} ms, held ${pacer.holdUs / 1000} ms; between shots, ms: ${steps.groupingBy { it }.eachCount().toSortedMap()}")
+        steps.clear()
         secondStart = now; arrived = 0; bytes = 0; longestGap = 0
     }
 

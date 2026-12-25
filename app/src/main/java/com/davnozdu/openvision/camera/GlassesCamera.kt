@@ -200,6 +200,7 @@ class GlassesCamera(
             val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
             fun set(name: String, value: Int) = format.javaClass.getDeclaredField(name).apply { isAccessible = true }.setInt(format, value)
             size?.let { (width, height) -> set("width", width); set("height", height) }
+            if (rate > 0) set("frameRate", rate)
             set("bitRate", bitrate)
             if (!wifi || SystemClock.elapsedRealtime() < bluetoothUntil) return
             val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
@@ -285,6 +286,8 @@ class GlassesCamera(
         @Volatile var wifi = true
         /** Another size of the picture, for measuring from the computer. */
         @Volatile var size: Pair<Int, Int>? = null
+        /** Another number of frames, for measuring too. */
+        @Volatile var rate = 0
         /** After a failure Wi-Fi is left alone for a while: waiting for it takes 15 seconds. */
         @Volatile private var bluetoothUntil = 0L
         private const val WIFI_AGAIN_MS = 5 * 60_000L
