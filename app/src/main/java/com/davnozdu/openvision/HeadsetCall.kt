@@ -29,14 +29,16 @@ class HeadsetCall(context: Context) {
             quietSince = SystemClock.elapsedRealtime() + OPENING_MS
             main.removeCallbacks(watch); main.postDelayed(watch, 1000)
         } else Log.w(TAG, "no microphone of the glasses")
-        press(KeyEvent.ACTION_DOWN, 0, 0)
-        press(KeyEvent.ACTION_DOWN, 1, KeyEvent.FLAG_LONG_PRESS)
-        press(KeyEvent.ACTION_UP, 0, 0)
+        // One press: Android takes events with different times of its beginning for different presses.
+        val began = SystemClock.uptimeMillis()
+        press(began, KeyEvent.ACTION_DOWN, 0, 0)
+        press(began, KeyEvent.ACTION_DOWN, 1, KeyEvent.FLAG_LONG_PRESS)
+        press(began, KeyEvent.ACTION_UP, 0, 0)
+        Log.i(TAG, "assistant called")
     }
 
-    private fun press(action: Int, repeat: Int, flags: Int) {
-        val now = SystemClock.uptimeMillis()
-        audio.dispatchMediaKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_HEADSETHOOK, repeat, 0, 0, 0, flags))
+    private fun press(began: Long, action: Int, repeat: Int, flags: Int) {
+        audio.dispatchMediaKeyEvent(KeyEvent(began, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_HEADSETHOOK, repeat, 0, 0, 0, flags))
     }
 
     private val watch = object : Runnable {
