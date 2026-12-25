@@ -50,7 +50,7 @@ class Matcher(examples: String) {
 
         private fun words(text: String) = Regex("[а-яa-z0-9]+").findAll(text.lowercase().replace('ё', 'е')).map { it.value }.toList()
         private fun pieces(words: List<String>) = words.flatMap { w -> " $w ".let { p -> (2..minOf(5, p.length)).flatMap { n -> p.windowed(n) } } }
-        private fun same(a: String, b: String): Boolean =
+        internal fun same(a: String, b: String): Boolean =
             a == b || a.commonPrefixWith(b).length >= maxOf(3, minOf(a.length, b.length) - 2) && kotlin.math.abs(a.length - b.length) <= 3
     }
 }

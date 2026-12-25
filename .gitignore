@@ -4,6 +4,7 @@ build/
 local.properties
 .DS_Store
 .tinyasr/
+.llama/
 native-libs/
 app/src/main/assets/*.tzf
 app/src/main/assets/*.bin

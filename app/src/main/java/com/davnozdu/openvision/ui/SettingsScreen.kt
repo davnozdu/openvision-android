@@ -67,6 +67,9 @@ import com.davnozdu.openvision.SignInService
 import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.Updates
 import com.davnozdu.openvision.llm.ChatGptPlan
+import com.davnozdu.openvision.llm.CommandModel
+import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Wording
 import com.davnozdu.openvision.speech.NativeTts
 import com.davnozdu.openvision.tools.Access
 import java.io.IOException
@@ -75,7 +78,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -96,6 +99,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.GESTURES -> Gestures(settings)
                 Page.VOICE -> Voice(settings)
                 Page.PHONE -> PhoneAccess(settings)
+                Page.COMMANDS -> QuickCommands(settings)
                 Page.HISTORY -> KeepTalks(settings)
                 Page.SEARCH -> {
                     if (settings.providerId == "chatgpt") Note("Сейчас отвечает ChatGPT по подписке: он ищет в интернете сам, ключ не нужен. Ключ пригодится для других ИИ.")
@@ -107,7 +111,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -122,6 +126,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
         Divider()
         Item(Icons.Note, "Доступ к телефону", Access.entries.count(settings::allows).let { if (it == 0) "Выключен" else "$it из ${Access.entries.size}" }) { open(Page.PHONE) }
+        Divider()
+        Item(Icons.Chip, "Быстрые команды", if (!CommandModel.file(LocalContext.current).exists()) "Без модели" else if (settings.ownModel) "Своя модель" else "Модель выключена") { open(Page.COMMANDS) }
         Divider()
         Item(Icons.History, "История разговоров", if (settings.keepTalks == 0) "Не хранится" else "Последние ${settings.keepTalks}") { open(Page.HISTORY) }
         Divider()
@@ -344,6 +350,51 @@ private fun PhoneAccess(settings: Settings) {
     }
     Note("«Рая» звонит сразу, если вы назвали контакт точно. Если подходят несколько номеров, она переспросит.")
     Note("То, что «Рая» нашла по вашему вопросу, уходит в ИИ, который отвечает: иначе он не сможет об этом рассказать. Коды и пароли из сообщений приложение старается скрыть.")
+}
+
+@Composable
+private fun QuickCommands(settings: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var size by remember { mutableStateOf(CommandModel.file(context).length()) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            result = "Копирую и проверяю модель…"
+            result = try { CommandModel.take(context, uri); "Модель готова" } catch (e: IOException) { e.message ?: "Модель не скопировалась" }
+                catch (e: SecurityException) { "Нет доступа к этому файлу" } catch (e: LinkageError) { "Движок для модели не запустился" }
+            size = CommandModel.file(context).length()
+            busy = false
+        }
+    }
+    Note("Просьбу разбирают по очереди. Сначала телефон узнаёт знакомые слова, сразу и без модели. Если не узнал, смотрит маленькая модель на телефоне. Всё остальное уходит в большой ИИ.")
+    if (size > 0) {
+        Card { Toggle("Маленькая модель", settings.ownModel) { settings.ownModel = it } }
+        Note("Размер: ${size / 1_000_000} МБ. Работает без интернета.")
+    }
+    Button({ choose.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text(if (size > 0) "Заменить модель" else "Выбрать файл модели (GGUF)") }
+    if (size > 0) OutlinedButton({ scope.launch { CommandModel.remove(context); size = 0; result = "Модель удалена" } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Удалить модель") }
+    if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
+    Title("Проверка")
+    var phrase by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<String>>(emptyList()) }
+    OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Фраза, например «щёлкни нас»") }, shape = RoundedCornerShape(16.dp), singleLine = true)
+    Button({
+        scope.launch {
+            val first = Wording.understand(context, phrase)
+            val reply = CommandModel.ask(context, phrase)
+            val second = reply?.let { ModelAnswer.read(it.text, phrase) }
+            found = listOfNotNull(
+                "По словам: ${first.title()}",
+                if (reply != null) "Модель: ${second?.title()}, за ${reply.millis} мс" else if (size > 0) "Модель не ответила" else null,
+                reply?.let { "Её ответ дословно: ${it.text}" },
+                if (first.known) "Выполнит сразу" else if (second?.known == true && settings.ownModel) "Выполнит по ответу модели" else "Спросит большой ИИ")
+        }
+    }, Modifier.fillMaxWidth(), enabled = phrase.isNotBlank() && !busy) { Text("Проверить") }
+    found.forEach { Text(it, Modifier.padding(horizontal = 4.dp)) }
+    Note("Проверка только показывает, что поняла «Рая». Ничего не выполняется, никому не звонит.")
 }
 
 @Composable

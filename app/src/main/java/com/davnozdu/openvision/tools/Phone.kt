@@ -86,6 +86,8 @@ class Phone(private val context: Context, private val settings: Settings) {
             ?: best.takeIf { all -> all.distinctBy { it.name }.size == 1 }?.filter { e -> words(e.type).any { t -> said.any { same(t, it) } } }?.singleOrNull()
     }
 
+    fun ordered(question: String) = asksToCall(question)
+
     /** Number and name, when the phone can tell by itself who is meant. Every word must have its place: «позвони маме, если…» is not simple. */
     suspend fun whom(question: String): Pair<String, String>? = withContext(Dispatchers.IO) {
         if (!on) return@withContext null
@@ -203,7 +205,7 @@ class Phone(private val context: Context, private val settings: Settings) {
         }
         internal fun names(name: String, said: List<String>) = words(name).let { all -> all.isNotEmpty() && all.all { w -> said.any { same(w, it) } } }
 
-        private val order = setOf("позвони", "позвоните", "позвонить", "звони", "набери", "наберите", "набрать", "вызови", "соедини")
+        private val order = setOf("позвони", "позвоните", "позвонить", "звони", "набери", "наберите", "набрать", "вызови", "соедини", "звякни", "дозвонись", "перезвони")
         private val polite = setOf("рая", "пожалуйста", "мне", "ну", "давай", "окей", "на", "по", "номер", "сейчас")
         internal fun asksToCall(text: String) = words(text).let { all -> all.size <= 12 && all.any { it in order } && all.none { it in no } }
 

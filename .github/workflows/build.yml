@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v5
-      - run: mkdir -p native-libs/arm64-v8a && touch native-libs/arm64-v8a/libtinyasr.a
+      - run: mkdir -p native-libs/arm64-v8a/llama && touch native-libs/arm64-v8a/libtinyasr.a native-libs/arm64-v8a/llama/libllama.a
       - run: ./gradlew testDebugUnitTest --stacktrace
   module:
     runs-on: ubuntu-latest
@@ -45,9 +45,13 @@ jobs:
         id: asr
         with:
           path: native-libs
-          key: tinyasr-${{ hashFiles('tools/build_tinyasr.sh') }}
+          key: engines-${{ hashFiles('tools/build_tinyasr.sh', 'tools/build_llama.sh') }}
       - if: steps.asr.outputs.cache-hit != 'true'
-        run: tools/build_tinyasr.sh
+        run: |
+          tools/build_tinyasr.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+          [ -d "$ANDROID_NDK_HOME" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+          tools/build_llama.sh
       - run: tools/fetch_models.sh
         env: { GH_TOKEN: '${{ github.token }}' }
       - name: Build the signed APK

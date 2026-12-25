@@ -6,6 +6,8 @@ import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.Aloud
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
+import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import org.junit.Assert.assertEquals
@@ -77,7 +79,7 @@ class TextTest {
         assertEquals(LocalCommand.NewMessages, LocalCommand.of("Прочитай новые СМС"))
         assertEquals(LocalCommand.Calendar(1), LocalCommand.of("Что у меня завтра в календаре?"))
         assertEquals(LocalCommand.Calendar(2), LocalCommand.of("Планы на послезавтра"))
-        assertEquals(LocalCommand.Call, LocalCommand.of("Позвони маме"))
+        assertEquals(LocalCommand.Call("позвони маме"), LocalCommand.of("Позвони маме"))
         assertEquals(LocalCommand.Remind(5, "Время вышло"), LocalCommand.of("Поставь таймер на пять минут"))
         assertEquals(LocalCommand.Remind(25, "Время вышло"), LocalCommand.of("Засеки двадцать пять минут"))
         assertEquals(LocalCommand.Remind(120, "Время вышло"), LocalCommand.of("Таймер на 2 часа"))
@@ -90,6 +92,19 @@ class TextTest {
     @Test fun otherQuestionsGoToTheModel() {
         for (t in listOf("Сколько времени лететь до Праги?", "Сделай фото и скажи, что на нём", "Кто звонил Гагарину?", "Который час в Токио?", "Какая завтра погода?",
             "Что такое календарь?", "Напомни, кто написал Войну и мир", "Время собирать камни", "Поставь таймер на много минут")) assertNull(t, LocalCommand.of(t))
+    }
+
+    @Test fun smallModelIsTrustedOnlyWithinItsRules() {
+        fun read(answer: String, phrase: String) = ModelAnswer.read(answer, phrase)
+        assertEquals("<start_of_turn>user\nсделай еще фото<end_of_turn>\n<start_of_turn>model\n", ModelAnswer.prompt("Сделай ещё фото!"))
+        assertEquals(Understood(local = LocalCommand.Photo), read("photo()", "Щёлкни-ка нас"))
+        assertEquals(Understood(VoiceCommand.RECORD), read("video_start()", "Снимай всё, что происходит"))
+        assertEquals(Understood(local = LocalCommand.Call("позвони мама чехия")), read("call(мама чехия)", "Набери-ка маму в Чехии"))
+        assertEquals(Understood(local = LocalCommand.Remind(20, "выключить суп")), read("remind_in(20,выключить суп)", "Минут через двадцать напомни суп выключить"))
+        assertEquals(Understood(local = LocalCommand.RemindAt(1, java.time.LocalTime.of(9, 0), "позвонить врачу")), read("remind_at(завтра,09:00,позвонить врачу)", "Напомни завтра в девять позвонить врачу"))
+        assertEquals(Understood(local = LocalCommand.Calendar(1)), read("calendar(завтра)", "Чем я занят завтра"))
+        for (bad in listOf("нет", "", "photo", "photo(1)", "call()", "call(папа)", "timer(много)", "timer(0)", "calendar(вчера)", "remind_at(завтра,25:00,маме)", "remind_in(5)", "fly(маме)", "photo() photo()"))
+            assertEquals(bad, false, read(bad, "Позвони маме завтра").known)
     }
 
     /** Phrases that are not among the examples: a command may be missed, but never mistaken. */

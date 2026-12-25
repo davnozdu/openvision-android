@@ -17,7 +17,10 @@ import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import com.davnozdu.openvision.text.Aloud
 import com.davnozdu.openvision.text.LocalCommand
-import com.davnozdu.openvision.text.Matcher
+import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Understood
+import com.davnozdu.openvision.text.Wording
+import com.davnozdu.openvision.llm.CommandModel
 import com.davnozdu.openvision.tools.Access
 import com.davnozdu.openvision.tools.Reminders
 import com.davnozdu.openvision.tools.Tools
@@ -57,7 +60,6 @@ class Assistant(
     private val listenToAll: (Boolean) -> Unit, private val microphone: (Boolean) -> Unit,
 ) {
     private val tools = Tools(context, settings)
-    private val matcher by lazy { Matcher(context.assets.open("commands.txt").bufferedReader().use { it.readText() }) }
     private var meeting: Note? = null
     private val wake = WakePhrase(settings.wakePhrases)
     private val history = mutableListOf<JSONObject>()
@@ -112,6 +114,7 @@ class Assistant(
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
         if (busy()) interrupt()
+        if (settings.ownModel) scope.launch { CommandModel.warm(context) }
         if (settings.ready) scope.launch { try { settings.client().warm() } catch (e: IOException) { Log.i("Assistant", "not warmed: ${e.message}") } catch (_: org.json.JSONException) { } }
         if (state.value.microphone.isNotEmpty()) { speaker.chime(); keepListening(); return }
         // The tone comes once the microphone really hears, see [onMicrophone]; it closes again if it never does.
@@ -130,6 +133,7 @@ class Assistant(
         camera.stopRecording()
         recorder?.finish()
         camera.close()
+        CommandModel.release()
     }
 
     /** Called from the microphone's thread. */
@@ -248,10 +252,21 @@ class Assistant(
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
             null -> Unit
         }
-        // First by exact wording, then by likeness; what neither understands is for the AI.
-        val alike = if (VoiceCommand.of(text) == null && LocalCommand.of(text) == null) matcher.find(text) else null
-        if (alike != null) Log.i(TAG, "alike: $alike")
-        when (VoiceCommand.of(text) ?: VoiceCommand.alike(alike)) {
+        // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
+        val at = SystemClock.elapsedRealtime()
+        val known = Wording.understand(context, text)
+        if (known.known || !settings.ownModel || !CommandModel.file(context).exists()) { perform(text, known); return }
+        window?.cancel(); answer?.cancel()
+        state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
+        answer = scope.launch {
+            val understood = CommandModel.ask(context, text)?.let { ModelAnswer.read(it.text, text) } ?: Understood()
+            Log.i(TAG, "small model: ${if (understood.known) "a command" else "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
+            perform(text, understood)
+        }
+    }
+
+    private fun perform(text: String, understood: Understood) {
+        when (understood.voice) {
             VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
             VoiceCommand.QUIETER -> { volume(false); return }
@@ -267,7 +282,7 @@ class Assistant(
             null -> Unit
         }
         line(true, text)
-        val local = (LocalCommand.of(text) ?: LocalCommand.alike(alike))?.takeIf { possible(it) }
+        val local = understood.local?.takeIf { possible(it) }
         run {
             if (local != null && fulfil(local, text)) { Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             val splitter = SentenceSplitter()
@@ -284,7 +299,7 @@ class Assistant(
 
     /** What needs an access that the owner has not given goes to the AI, which explains how to give it. */
     private fun possible(command: LocalCommand) = when (command) {
-        LocalCommand.Call, LocalCommand.MissedCalls, LocalCommand.NewMessages -> tools.phone.on
+        is LocalCommand.Call, LocalCommand.MissedCalls, LocalCommand.NewMessages -> tools.phone.on
         is LocalCommand.Calendar -> Access.CALENDAR.on(context, settings)
         LocalCommand.Place -> Access.PLACE.on(context, settings)
         else -> true
@@ -311,8 +326,15 @@ class Assistant(
                 Reminders.add(context, System.currentTimeMillis() + command.minutes * 60_000L, command.text)
                 say("Хорошо, через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".")
             }
-            LocalCommand.Call -> {
-                val (number, name) = tools.phone.whom(text) ?: return false
+            is LocalCommand.RemindAt -> {
+                val at = java.time.LocalDate.now().plusDays(command.day.toLong()).atTime(command.time)
+                if (!at.isAfter(LocalDateTime.now())) return false
+                Reminders.add(context, at.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), command.text)
+                say("Хорошо, напомню " + listOf("сегодня", "завтра", "послезавтра")[command.day] + " в " + command.time.format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
+            }
+            is LocalCommand.Call -> {
+                // Nobody is rung up unless the phrase itself has the order in it.
+                val (number, name) = (if (tools.phone.ordered(text)) tools.phone.whom(command.order) else null) ?: return false
                 line(false, "Звоню: $name")
                 history += LlmClient.message("user", text)
                 history += LlmClient.message("assistant", "Звоню: $name.")

@@ -13,8 +13,10 @@ sealed interface LocalCommand {
     /** Days from today. */
     data class Calendar(val day: Int) : LocalCommand
     data class Remind(val minutes: Int, val text: String) : LocalCommand
-    /** Whom, is found out from the contacts. */
-    data object Call : LocalCommand
+    /** Today is day 0. */
+    data class RemindAt(val day: Int, val time: java.time.LocalTime, val text: String) : LocalCommand
+    /** «позвони маме»: who that is, is found out from the contacts. */
+    data class Call(val order: String) : LocalCommand
 
     companion object {
         private val filler = setOf("рая", "ну", "пожалуйста", "окей", "слушай", "скажи", "подскажи", "мне", "давай", "а", "сейчас", "быстро")
@@ -37,7 +39,7 @@ sealed interface LocalCommand {
                 Regex("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
                 Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$").matches(text) ->
                     Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
-                Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call
+                Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
                 else -> {
                     timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }
                     remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } }

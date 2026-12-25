@@ -41,6 +41,8 @@ class Settings(context: Context) {
     fun client(): Model = if (providerId == "chatgpt") PlanClient(ChatGptPlan(this), model, thinking) else LlmClient(url, key, model)
     /** How long ChatGPT thinks before it answers: none, low, medium or high. */
     var thinking by text("thinking", "low")
+    /** The small model for commands, when there is one, see [com.davnozdu.openvision.llm.CommandModel]. */
+    var ownModel by flag("own_model", true)
     var searchKey: String
         get() = secret("search_key")
         set(v) = keep("search_key", v)

@@ -1,0 +1,15 @@
+package com.davnozdu.openvision.text
+
+import android.content.Context
+
+/** The first stage: a command is known at once by its wording, without any model. */
+object Wording {
+    private var matcher: Matcher? = null
+
+    fun understand(context: Context, text: String): Understood {
+        VoiceCommand.of(text)?.let { return Understood(voice = it) }
+        LocalCommand.of(text)?.let { return Understood(local = it) }
+        val alike = (matcher ?: Matcher(context.assets.open("commands.txt").bufferedReader().use { it.readText() }).also { matcher = it }).find(text)
+        return Understood(VoiceCommand.alike(alike), LocalCommand.alike(alike))
+    }
+}
