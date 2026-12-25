@@ -5,6 +5,7 @@ import android.util.Log
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.photo.types.PhotoCaptureData
 import com.meta.wearable.dat.camera.photo.types.PhotoQuality
 import com.meta.wearable.dat.camera.photo.types.PhotoResolution
 import com.meta.wearable.dat.camera.photo.types.PhotoState
@@ -138,7 +139,7 @@ class GlassesCamera(
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
                     if (!started) { ready.cancel(); null } else {
                         photo.capturePhoto(PhotoResolution.FULL, PhotoQuality.HIGH)
-                        select { taken.onAwait { it }; failed.onAwait { null } }
+                        select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
                 }
                 if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
