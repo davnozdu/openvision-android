@@ -203,6 +203,21 @@ class TextTest {
         assertEquals(VoiceCommand.LOUDER, volume("Плохо слышно"))
     }
 
+    @Test fun aFinePhotoIsAskedForByWord() {
+        assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай фото"))
+        for (t in listOf("Сделай качественное фото", "Сделай фото в хорошем качестве", "Сфотографируй в максимальном качестве")) assertEquals(t, LocalCommand.Photo(fine = true), LocalCommand.of(t))
+        assertEquals(LocalCommand.Photo(true, true), LocalCommand.of("Сделай качественное фото на телефон"))
+        assertNull(LocalCommand.of("Что такое качественное фото"))
+    }
+
+    @Test fun aPhotoWithAQuestionIsForTheAi() {
+        for (t in listOf("Сделай снимок и скажи, что это", "Сфотографируй и переведи", "Посмотри, что здесь написано", "Сделай фото и ответь, сколько тут людей")) {
+            assertEquals(t, true, LocalCommand.look(t))
+            assertEquals(t, false, ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"take_photo\"}<end_function_call>", t).known)
+        }
+        for (t in listOf("Сделай фото", "Сделай снимок на память", "Сфотографируй это", "Как сделать фото")) assertEquals(t, false, LocalCommand.look(t))
+    }
+
     @Test fun orderIsKnownByItsFirstWord() {
         assertEquals("сделай фото", Order.of("Команда, сделай фото"))
         assertEquals("Включи фонарик.", Order.of("Рая, команда. Включи фонарик."))

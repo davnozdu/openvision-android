@@ -36,6 +36,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -379,7 +380,7 @@ class Assistant(
         line(true, text)
         val local = understood.local?.takeIf { possible(it) }
         run {
-            if (local != null && inTime(local) { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            if (local != null && inTime { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
@@ -406,13 +407,12 @@ class Assistant(
         when (command) {
             is LocalCommand.Photo -> {
                 val eye = lens(command.phone)
-                // The glasses need some seconds: without a word it looks as if she had not heard.
-                say("Снимаю.")
-                val photo = shoot(eye, true)
-                closeCameraLater()
-                withContext(Dispatchers.IO) { photo.save(context) }
-                keep(photo, false)
-                say(if (eye === phoneCamera && camera !== phoneCamera) "Готово, снято телефоном, снимок в галерее." else "Готово, снимок в галерее.")
+                // The tone at once: she has understood. «Снято» only when it is true; the picture itself comes later.
+                speaker.chime()
+                val taken = shootAside(eye, command.fine)
+                val done = withTimeoutOrNull(TAKEN_MS) { taken.await() } != null
+                val whose = if (eye === phoneCamera && camera !== phoneCamera) " телефоном" else ""
+                say(if (done) "Снято$whose." else "Снимаю$whose, кадр придёт в галерею.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -474,15 +474,50 @@ class Assistant(
         else -> phoneCamera
     }
 
-    /** A photo has its own limit, and before it she says «Снимаю». */
-    private suspend fun inTime(command: LocalCommand, act: suspend () -> Boolean): Boolean =
-        if (command is LocalCommand.Photo) act() else withTimeoutOrNull(PHONE_MS) { act() } ?: throw TooLong()
+    private suspend fun inTime(act: suspend () -> Boolean): Boolean =
+        withTimeoutOrNull(PHONE_MS) { act() } ?: throw TooLong()
 
-    private suspend fun shoot(eye: CameraSource, best: Boolean): Photo {
-        withTimeoutOrNull(PHOTO_MS) { if (best) eye.captureBest() else eye.capture() }?.let { return it }
+    /** Nobody waits for the picture: it comes into the gallery by itself, and only a failure is told. */
+    private fun shootAside(eye: CameraSource, fine: Boolean): CompletableDeferred<Unit> {
+        cameraIdle?.cancel()
+        val taken = CompletableDeferred<Unit>()
+        scope.launch {
+            val trouble = try {
+                val photo = shoot(eye, true, ASIDE_MS, fine) { taken.complete(Unit) }
+                taken.complete(Unit)
+                withContext(Dispatchers.IO) { photo.save(context) }
+                Log.i(TAG, "photo saved")
+                keep(photo, false)
+                remember()
+                ""
+            } catch (e: CameraException) { e.message.orEmpty()
+            } catch (e: IOException) { Log.w(TAG, "photo not saved", e); "Снимок не сохранился, проверьте место на телефоне."
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет." }
+            closeCameraLater()
+            // While it is waited for, whoever waits tells it.
+            if (trouble.isEmpty() || taken.completeExceptionally(CameraException(trouble))) return@launch
+            answer?.join()
+            fulfilled = true
+            speak(trouble)
+        }
+        return taken
+    }
+
+    private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, onTaken: () -> Unit = {}): Photo {
+        withTimeoutOrNull(limit) { if (best) eye.captureBest(limit == PHOTO_MS, fine, onTaken) else eye.capture() }?.let { return it }
         Log.w(TAG, "no photo in time")
         if (recorder == null) eye.close()
         throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
+    }
+
+    /** Taken before the AI is asked, which would otherwise ask for it and be asked again. */
+    private suspend fun seen(question: String): Photo {
+        speaker.chime()
+        cameraIdle?.cancel()
+        val photo = shoot(lens(LocalCommand.lens(question).second), true)
+        closeCameraLater()
+        scope.launch(Dispatchers.IO) { try { photo.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
+        return photo
     }
 
     /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */
@@ -644,7 +679,7 @@ class Assistant(
         try {
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
-        val shown = picture ?: if (state.value.cameraOn) camera.capture() else null
+        val shown = picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.look(question)) seen(question) else null
         picture = null
         if (shown != null) keep(shown, false)
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
@@ -795,6 +830,9 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val THINKING_MS = 4_000L
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L
+        private const val ASIDE_MS = 25_000L
+        /** So long «Снято» is waited for. */
+        private const val TAKEN_MS = 4_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6

@@ -89,7 +89,7 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
             val glasses = GlassesCamera(this@ViewfinderActivity, lifecycleScope, closer = intent.getFloatExtra("closer", 1f)).also { camera = it }
             status = "Снимаю…"
             job = lifecycleScope.launch {
-                status = try { glasses.captureBest().save(this@ViewfinderActivity); "Снимок в галерее" } catch (e: CameraException) { e.message.orEmpty() }
+                status = try { if (intent.getBooleanExtra("inside", false)) "Очкам велено снять: ${glasses.orderInside()}" else { glasses.captureBest().save(this@ViewfinderActivity); "Снимок в галерее" } } catch (e: CameraException) { e.message.orEmpty() }
                 glasses.close()
             }
             return

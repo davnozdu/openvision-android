@@ -23,7 +23,7 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
         VoiceCommand.LOUDER -> "громче"
         VoiceCommand.QUIETER -> "тише"
         null -> when (local) {
-            is LocalCommand.Photo -> "сделать фото" + when (local.phone) { true -> " телефоном"; false -> " очками"; null -> "" }
+            is LocalCommand.Photo -> (if (local.fine) "сделать качественное фото" else "сделать фото") + when (local.phone) { true -> " телефоном"; false -> " очками"; null -> "" }
             LocalCommand.Time -> "сказать время"
             LocalCommand.Date -> "сказать дату"
             LocalCommand.Battery -> "сказать заряд"
@@ -70,7 +70,7 @@ object ModelAnswer {
                 val turnsOn = when { action.endsWith("_on") || action.endsWith("_start") || action == "media_play" -> true; action.endsWith("_off") || action.endsWith("_stop") || action == "media_pause" -> false; else -> null }
                 if (!Slots.agrees(phrase, turnsOn)) return Understood()
                 when (action) {
-                    "take_photo" -> known(LocalCommand.Photo(LocalCommand.lens(phrase).second))
+                    "take_photo" -> if (LocalCommand.look(phrase)) Understood() else known(LocalCommand.Photo(LocalCommand.lens(phrase).second, LocalCommand.fine(phrase).second))
                     "record_video_start" -> Understood(VoiceCommand.RECORD)
                     "record_video_stop" -> Understood(VoiceCommand.RECORD_STOP)
                     "translator_on" -> Understood(VoiceCommand.TRANSLATOR_ON)

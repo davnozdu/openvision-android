@@ -135,8 +135,8 @@ class GlassesCamera(
 
     /** A separate photo, at once and over Bluetooth: for Wi-Fi the glasses alone need three seconds, and only then would they take it.
      * It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
-    override suspend fun captureBest(): Photo {
-        val best = lock.withLock { if (recording != null) null else fullPhoto(overWifi) }
+    override suspend fun captureBest(quick: Boolean, fine: Boolean, onTaken: () -> Unit): Photo {
+        val best = lock.withLock { if (recording != null) null else fullPhoto(fine || overWifi, if (quick) PhotoResolution.MEDIUM else photoSize, onTaken) }
         return best ?: capture()
     }
 
@@ -173,7 +173,20 @@ class GlassesCamera(
         Unit
     }
 
-    private suspend fun fullPhoto(large: Boolean = true): Photo? {
+    /** For trying from the computer: a photo that stays in the glasses, see [PhotoTuning.order]. */
+    suspend fun orderInside(): Boolean = lock.withLock {
+        checkAccess()
+        val current = connect()
+        dropCamera()
+        current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true)).fold(onSuccess = { camera = it }, onFailure = { error, _ -> Log.w(TAG, "order: ${error.description}") })
+        val photo = camera?.photo ?: return false
+        try {
+            if (withTimeoutOrNull(5000) { photo.state.first { it == PhotoState.STARTED } } == null) return false
+            PhotoTuning.order(photo).also { delay(8000) }
+        } finally { dropCamera() }
+    }
+
+    private suspend fun fullPhoto(large: Boolean = true, smaller: PhotoResolution = photoSize, onTaken: () -> Unit = {}): Photo? {
         val began = System.nanoTime()
         fun ms() = (System.nanoTime() - began) / 1_000_000
         checkAccess()
@@ -191,6 +204,8 @@ class GlassesCamera(
             return coroutineScope {
                 val failed = async(start = CoroutineStart.UNDISPATCHED) { photo.errors.first() }
                 val taken = async(start = CoroutineStart.UNDISPATCHED) { photo.photoStream.first() }
+                // The first bytes come: the shutter has gone, one may look away.
+                val coming = launch(start = CoroutineStart.UNDISPATCHED) { photo.transferProgressStream.first(); Log.i(TAG, "photo: taken after ${ms()} ms"); onTaken() }
                 val data = withTimeoutOrNull(FULL_PHOTO_MS) {
                     val ready = async { photo.state.first { it == PhotoState.STARTED } }
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
@@ -198,16 +213,16 @@ class GlassesCamera(
                         Log.i(TAG, "photo: connected in $connected ms, asked for after ${ms()} ms")
                         // Over Bluetooth the best quality takes a minute, this one 10 to 15 seconds.
                         val wanted = if (!large) photoQuality else if (fast) PhotoQuality.HIGH else PhotoQuality.LOW
-                        val size = if (large) PhotoResolution.FULL else photoSize
+                        val size = if (large) PhotoResolution.FULL else smaller
                         val usual = !denoise && straighten
                         if (usual || !PhotoTuning.capture(photo, size, wanted, denoise, straighten)) photo.capturePhoto(size, wanted)
                         select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
                 }
                 if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
-                failed.cancel(); taken.cancel()
+                failed.cancel(); taken.cancel(); coming.cancel()
                 data?.let {
-                    Log.i(TAG, "photo: ${it.imageData.size} bytes in ${ms()} ms, ${if (large) "FULL" else "$photoSize $photoQuality"}, ${if (fast) "Wi-Fi" else "Bluetooth"}")
+                    Log.i(TAG, "photo: ${it.imageData.size} bytes in ${ms()} ms, ${if (large) "FULL" else "$smaller $photoQuality"}, ${if (fast) "Wi-Fi" else "Bluetooth"}")
                     val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
                     val whole = Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
                     withContext(Dispatchers.Default) { try { whole.closer(closer) } catch (e: IOException) { Log.w(TAG, "photo stays whole", e); whole } }
@@ -375,8 +390,8 @@ class GlassesCamera(
         /** Settings of a photo that the SDK hides, see [PhotoTuning]; these are its own values. */
         @Volatile var denoise = false
         @Volatile var straighten = true
-        /** What Bluetooth carries in time. */
-        @Volatile var photoSize = PhotoResolution.MEDIUM
+        /** What Bluetooth carries in the background. */
+        @Volatile var photoSize = PhotoResolution.LARGE
         @Volatile var photoQuality = PhotoQuality.MEDIUM
         /** The largest photo over Wi-Fi, for measuring only: it takes 7 to 9 seconds. */
         @Volatile var overWifi = false

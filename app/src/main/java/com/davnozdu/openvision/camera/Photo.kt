@@ -78,8 +78,9 @@ interface CameraSource {
     /** Turns the camera on (or leaves it on) and takes a picture; throws [CameraException] with words for the user. */
     suspend fun capture(): Photo
 
-    /** The best picture the camera can take, even if it takes longer. */
-    suspend fun captureBest(): Photo = capture()
+    /** A better picture; [quick]: somebody waits for it, so a smaller one; [fine]: the largest, however long it takes.
+     * [onTaken]: it is taken and only on its way; not every camera tells that. */
+    suspend fun captureBest(quick: Boolean = false, fine: Boolean = false, onTaken: () -> Unit = {}): Photo = capture()
     suspend fun open()
     fun close()
 

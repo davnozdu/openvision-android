@@ -23,7 +23,6 @@ internal object PhotoTuning {
         properties.set("setNameSpace", coordinator.field("namespace")!!)
         val request = builder("$PROTOS.GetImageRequest").apply { set("setProperties", properties.done()) }.done()
         val payload = builder("$PROTOS.CaptureRequestPayload").apply { set("setGetImage", request) }.done()
-        val body = builder("com.meta.wearable.dat.dwa.protos.DwaRequestBody").apply { set("setCapabilityPayload", payload.javaClass.getMethod("toByteString").invoke(payload)!!) }.done()
 
         val id = UUID.randomUUID().toString()
         val correlator = photo.field("mediaCorrelator")!!
@@ -32,18 +31,32 @@ internal object PhotoTuning {
         photo.put("captureBytesReceived", false)
         correlator.method("setTelemetryContext").invoke(correlator, photo.method("getTelemetryContext", 0).invoke(photo))
 
+        val sent = send(coordinator, payload)
+        Log.i(TAG, "asked: noise removal $denoise, straightening $straighten, sent $sent")
+        sent
+    } catch (e: InvocationTargetException) { Log.w(TAG, "not sent", e.targetException); false
+    } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed", e); false
+    } catch (e: RuntimeException) { Log.w(TAG, "the SDK has changed", e); false }
+
+    /** An experiment: the glasses know the order «take a photo» besides «give me a picture». The SDK never gives it. */
+    fun order(photo: Any): Boolean = try {
+        val request = builder("$PROTOS.CapturePhotoRequest").done()
+        val payload = builder("$PROTOS.CaptureRequestPayload").apply { set("setCapturePhoto", request) }.done()
+        send(photo.field("coordinator")!!, payload).also { Log.i(TAG, "ordered a photo, sent $it") }
+    } catch (e: InvocationTargetException) { Log.w(TAG, "not ordered", e.targetException); false
+    } catch (e: ReflectiveOperationException) { Log.w(TAG, "not ordered", e); false
+    } catch (e: RuntimeException) { Log.w(TAG, "not ordered", e); false }
+
+    private fun send(coordinator: Any, payload: Any): Boolean {
+        val body = builder("com.meta.wearable.dat.dwa.protos.DwaRequestBody").apply { set("setCapabilityPayload", payload.javaClass.getMethod("toByteString").invoke(payload)!!) }.done()
         val register = coordinator.method("registerRequestLocked")
         val kind = register.parameterTypes[0].enumConstants!!.first { (it as Enum<*>).name == "GET_IMAGE" }
         val message = synchronized(coordinator.field("lock")!!) { register.invoke(coordinator, kind) }
         val channel = coordinator.field("sharedChannel")!!
         val send = channel.method("sendCapabilityRequest", 3)
         val capture = send.parameterTypes[0].enumConstants!!.first { (it as Enum<*>).name == "CAPABILITY_CAPTURE" }
-        val sent = send.invoke(channel, capture, body, message) == true
-        Log.i(TAG, "asked: noise removal $denoise, straightening $straighten, sent $sent")
-        sent
-    } catch (e: InvocationTargetException) { Log.w(TAG, "not sent", e.targetException); false
-    } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed", e); false
-    } catch (e: RuntimeException) { Log.w(TAG, "the SDK has changed", e); false }
+        return send.invoke(channel, capture, body, message) == true
+    }
 
     private fun resolution(r: PhotoResolution) = Class.forName("$PROTOS.SnapshotSizeProto").number("SNAPSHOT_SIZE_${r.name}")
     private fun quality(q: PhotoQuality) = Class.forName("$PROTOS.SnapshotQualityProto").number("SNAPSHOT_QUALITY_${q.name}")

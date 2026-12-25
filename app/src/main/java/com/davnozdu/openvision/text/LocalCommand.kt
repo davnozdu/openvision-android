@@ -4,7 +4,7 @@ package com.davnozdu.openvision.text
  * understood whole counts; anything else goes on to the AI, which costs a second but not a mistake. */
 sealed interface LocalCommand {
     /** [phone]: with the phone's camera or the glasses'; null when it was not said. */
-    data class Photo(val phone: Boolean? = null) : LocalCommand
+    data class Photo(val phone: Boolean? = null, val fine: Boolean = false) : LocalCommand
     data object Time : LocalCommand
     data object Date : LocalCommand
     data object Battery : LocalCommand
@@ -48,11 +48,26 @@ sealed interface LocalCommand {
             return text.removeRange(m.range).trim() to !m.groupValues[1].startsWith("очк")
         }
 
+        private val fine = Regex("(?:^| )(?:(?:в|с) )?(?:(?:самом|очень) )?(?:качественн[а-я]+|(?:хорошем|высоком|лучшем|отличном|максимальном|полном) (?:качестве|размере|разрешении))(?= |$)")
+
+        /** «Сделай качественное фото»: the phrase without that, and whether it was said. */
+        internal fun fine(phrase: String): Pair<String, Boolean> {
+            val text = ModelAnswer.plain(phrase)
+            val m = fine.find(text) ?: return text to false
+            return text.removeRange(m.range).trim() to true
+        }
+
+        private val look = Regex("^(?:(?:сделай|сними|снимай) (?:фото|фотку|фотографию|снимок)|сфотографируй|сфоткай|посмотри)(?: это)? .*(?:скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|что|кто|как(?:ой|ая|ое|ие)?|сколько|где)(?: |$)")
+
+        /** «Сделай снимок и скажи, что это»: the picture is wanted at once, for the answer. */
+        fun look(phrase: String) = look.containsMatchIn(ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" "))
+
         private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
 
         fun of(utterance: String): LocalCommand? {
-            val (rest, phone) = lens(utterance)
-            if (photo.matches(rest.split(' ').filter { it !in filler }.joinToString(" "))) return Photo(phone)
+            val (asked, fine) = fine(utterance)
+            val (rest, phone) = lens(asked)
+            if (photo.matches(rest.split(' ').filter { it !in filler }.joinToString(" "))) return Photo(phone, fine)
             val text = Regex("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
             return when {
                 Regex("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
