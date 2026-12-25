@@ -64,6 +64,17 @@ sealed interface LocalCommand {
 
         private val look = Regex("^(?:(?:сделай|сними|снимай) (?:фото|фотку|фотографию|снимок)|сфотографируй|сфоткай|посмотри)(?: это)? .*(?:посоветуй|порекомендуй|разбери|подбери|выбери|помоги|скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|что|кто|как(?:ой|ая|ое|ие)?|сколько|где)(?: |$)")
 
+        /** How long to wait for more words after these. A plain command has nothing to add to it; after «сделай фото» often comes «и скажи, что там». */
+        fun graceMs(said: String): Int {
+            val text = Order.of(said) ?: said
+            if (VoiceCommand.of(text) != null) return 0
+            return when (of(text)) {
+                Time, Date, Battery, Place, MissedCalls, NewMessages, is Torch, is Media -> 0
+                is Photo, is Calendar -> 300
+                else -> 700
+            }
+        }
+
         /** «Сделай снимок и скажи, что это»: the picture is wanted at once, for the answer. */
         fun look(phrase: String) = ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" ").let { look.containsMatchIn(it) || then.containsMatchIn(plainly(it)) || print.containsMatchIn(it) && !kept.containsMatchIn(it) }
 

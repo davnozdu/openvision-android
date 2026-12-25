@@ -241,6 +241,11 @@ class TextTest {
     }
 
     @Test fun aPhotoIsKnownEvenWhenMisheard() {
+        assertEquals(0, LocalCommand.graceMs("Включи фонарик."))
+        assertEquals(0, LocalCommand.graceMs("Стоп."))
+        assertEquals(0, LocalCommand.graceMs("Команда, который час?"))
+        assertEquals(300, LocalCommand.graceMs("Сделай фото."))
+        for (t in listOf("Сделай фото и скажи, что на нём", "Напомни завтра в девять", "Позвони маме", "Расскажи")) assertEquals(t, 700, LocalCommand.graceMs(t))
         for (t in listOf("Сделай ходу.", "Сделай хода.")) assertEquals(t, LocalCommand.Photo(), LocalCommand.of(t))
         for (t in listOf("Сделай ход", "Ходу", "Сделай ходу конём")) assertNull(t, LocalCommand.of(t))
         assertNull(LocalCommand.lens("Сделай ходу").second)

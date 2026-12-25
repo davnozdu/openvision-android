@@ -4,8 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Joins tinyasr's events into whole utterances. The engine closes a sentence at every end of turn; people pause inside
- * a question too, so an utterance is over only after [graceMs] of audio in which no new words appeared. */
-class UtteranceAssembler(private val graceMs: Int = 700) {
+ * a question too, so an utterance is over only after [graceMs] of audio in which no new words appeared.
+ * [grace]: how long to wait after these words; the engine has already waited for half a second itself. */
+class UtteranceAssembler(private val grace: (String) -> Int = { 700 }) {
+    constructor(graceMs: Int) : this({ graceMs })
+
     private val done = StringBuilder()
     private var open = ""
     private var quietMs = 0
@@ -33,7 +36,7 @@ class UtteranceAssembler(private val graceMs: Int = 700) {
                 }
             }
         }
-        if (done.isEmpty() || open.isNotEmpty() || quietMs < graceMs) return null
+        if (done.isEmpty() || open.isNotEmpty() || quietMs < grace(done.toString())) return null
         return done.toString().also { reset() }
     }
 

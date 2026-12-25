@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
+import com.davnozdu.openvision.text.LocalCommand
 import kotlin.concurrent.thread
 
 /** Keeps the microphone open and turns speech into utterances, all on one thread of its own. */
@@ -37,21 +38,19 @@ class Listener(
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         var recorder: AudioRecord? = null
         try {
-            NativeAsr(models.asr, models.vad, threads = 2).use { asr ->
-                asr.reset(languages)
-                val source = if (headset != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
-                // A long buffer: one re-decode of a phrase may take over half a second.
-                recorder = AudioRecord.Builder().setAudioSource(source)
-                    .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(NativeAsr.RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
-                    .setBufferSizeInBytes(NativeAsr.RATE * 2 * 5).build()
-                val mic = recorder!!
-                if (headset != null) mic.preferredDevice = headset
-                mic.startRecording()
-                check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Микрофон занят" }
-                onReady()
-                listen(asr, mic)
-            }
+            val source = if (headset != null) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
+            // A long buffer: one re-decode of a phrase may take over half a second.
+            recorder = AudioRecord.Builder().setAudioSource(source)
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(NativeAsr.RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                .setBufferSizeInBytes(NativeAsr.RATE * 2 * 5).build()
+            val mic = recorder!!
+            if (headset != null) mic.preferredDevice = headset
+            mic.startRecording()
+            check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Микрофон занят" }
+            onReady()
+            // Loading takes a third of a second: what is said meanwhile waits in the buffer of the microphone.
+            NativeAsr(models.asr, models.vad, threads = 2).use { asr -> asr.reset(languages); listen(asr, mic) }
         } catch (t: Throwable) {
             Log.e(TAG, "listening failed", t)
             if (running) onError(t.message ?: "Ошибка микрофона")
@@ -64,7 +63,7 @@ class Listener(
     private fun listen(asr: NativeAsr, mic: AudioRecord) {
         // 80 ms: the noise suppression of the phone (NoiseAnd) works by 40 ms and gives whole blocks back without delay.
         val chunk = ShortArray(NativeAsr.RATE * 80 / 1000)
-        val assembler = UtteranceAssembler()
+        val assembler = UtteranceAssembler(LocalCommand::graceMs)
         var shown = ""
         var sinceReset = 0
         while (running) {
