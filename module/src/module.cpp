@@ -32,9 +32,13 @@ static void setTransform(JNIEnv* env, jclass, jobject surface, jint transform) {
     ANativeWindow_release(w);
 }
 
+// The glasses' own app: not for the camera, but for its phrase «Hey Meta».
+static const char* const META = "com.facebook.stella";
+static const char* const PREFS = "/data/user/0/com.davnozdu.openvision/shared_prefs/settings.xml";
+
 // Apps that may be offered the glasses at all; which of them really are is chosen in «Очки».
 static bool known(const std::string& app) {
-    return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox";
+    return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox" || app == META;
 }
 
 class OchkiCamera : public zygisk::ModuleBase {
@@ -51,6 +55,7 @@ public:
         std::string app;
         if (args->nice_name) {
             const char* name = env->GetStringUTFChars(args->nice_name, nullptr);
+            if (name && !strncmp(name, META, strlen(META)) && strcmp(name, META)) { env->ReleaseStringUTFChars(args->nice_name, name); name = nullptr; }
             if (name) { app = name; app.resize(std::min(app.find(':'), app.size())); env->ReleaseStringUTFChars(args->nice_name, name); }
         }
         if (known(app) && chosen(app)) {
@@ -121,7 +126,18 @@ private:
     }
 };
 
-// Root side: one byte asks for the feed, the answer is the password for it.
+// Whether the settings of «Очки» give the phrase to somebody other than Meta. No word about it there means Gemini.
+static bool phraseTaken() {
+    FILE* prefs = fopen(PREFS, "re");
+    if (!prefs) return false;
+    char line[4096];
+    bool meta = false;
+    while (fgets(line, sizeof line, prefs)) meta |= strstr(line, "name=\"hey_meta\">player<") != nullptr;
+    fclose(prefs);
+    return !meta;
+}
+
+// Root side: one byte asks for the feed, the answer is the password for it; the byte 'p' asks about the phrase.
 static void companion(int client) {
     unsigned char length;
     char name[256];
@@ -135,9 +151,14 @@ static void companion(int client) {
         fclose(list);
     } else yes = app == "com.openai.chatgpt" && !access("/data/user/0/com.davnozdu.openvision", F_OK);
     if (!known(app)) yes = false;
+    if (app == META) yes = !access("/data/user/0/com.davnozdu.openvision", F_OK);
     if (write(client, yes ? "y" : "n", 1) != 1 || !yes) return;
     char ask;
     while (read(client, &ask, 1) == 1) {
+        if (app == META) {
+            if (ask != 'p' || write(client, phraseTaken() ? "y" : "n", 1) != 1) return;
+            continue;
+        }
         unsigned char random[16];
         int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
         bool ok = fd >= 0 && read(fd, random, sizeof random) == sizeof random;

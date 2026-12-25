@@ -35,6 +35,7 @@ public final class Hook {
     @SuppressWarnings("unchecked")
     public static void install(int fd) throws Exception {
         root = ParcelFileDescriptor.adoptFd(fd);
+        if ("com.facebook.stella".equals(android.os.Process.myProcessName())) { Phrase.install(root); return; }
         Class<?> manager = Class.forName("android.os.ServiceManager");
         Field field = manager.getDeclaredField("sCache");
         field.setAccessible(true);
