@@ -1,5 +1,6 @@
 package com.davnozdu.openvision.llm
 
+import android.util.Log
 import com.davnozdu.openvision.Settings
 import java.io.IOException
 import java.math.BigInteger
@@ -197,14 +198,22 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String) : Mod
     override suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply {
         var name = model
         if (name.isBlank()) name = models().firstOrNull() ?: throw LlmException("План ChatGPT не предложил ни одной модели")
-        val body = Responses.request(name, messages, tools)
+        val body = Responses.request(name, messages, tools, ownSearch)
         return try { ask(body, onText) } catch (e: PlanException) {
-            // Not every model can be told how long to think.
-            if (e.code != 400 || !e.message.orEmpty().contains("reasoning")) throw e
-            body.remove("reasoning")
-            ask(body, onText)
+            Log.w("ChatGptPlan", "refused: ${e.message}")
+            when {
+                e.code !in 400..403 -> throw e
+                // Not every model can be told how long to think.
+                e.message.orEmpty().contains("reasoning") -> { body.remove("reasoning"); ask(body, onText) }
+                // Not every account may search.
+                ownSearch && e.message.orEmpty().contains("web_search") -> { ownSearch = false; ask(Responses.request(name, messages, tools, false), onText) }
+                else -> throw e
+            }
         }
     }
+
+    /** ChatGPT searches the internet itself, without a key of its own. */
+    private var ownSearch = true
 
     private suspend fun ask(body: JSONObject, onText: suspend (String) -> Unit) = signed { key ->
         LlmClient.request("${ChatGptPlan.API}/responses", key, body, this::explain) { connection ->
@@ -261,8 +270,9 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String) : Mod
 object Responses {
     private const val GROUP = "ochki"
     private const val ITEM = "openai_item"
+    private const val SEARCH = "web_search"
 
-    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?): JSONObject {
+    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?, ownSearch: Boolean = true): JSONObject {
         val input = JSONArray()
         val orders = StringBuilder()
         for (m in messages) when (m.getString("role")) {
@@ -285,9 +295,14 @@ object Responses {
             .put("reasoning", JSONObject().put("effort", "low"))
         if (tools != null && tools.length() > 0) {
             val list = JSONArray()
-            for (i in 0 until tools.length()) list.put(JSONObject(tools.getJSONObject(i).getJSONObject("function").toString()).put("type", "function"))
+            for (i in 0 until tools.length()) {
+                val f = tools.getJSONObject(i).getJSONObject("function")
+                if (!ownSearch || f.getString("name") != SEARCH) list.put(JSONObject(f.toString()).put("type", "function"))
+            }
             // The plan takes functions only in a group.
-            body.put("tools", JSONArray().put(JSONObject().put("type", "namespace").put("name", GROUP).put("description", "Возможности очков и телефона.").put("tools", list)))
+            val all = JSONArray().put(JSONObject().put("type", "namespace").put("name", GROUP).put("description", "Возможности очков и телефона.").put("tools", list))
+            if (ownSearch) all.put(JSONObject().put("type", SEARCH))
+            body.put("tools", all)
         }
         return body
     }

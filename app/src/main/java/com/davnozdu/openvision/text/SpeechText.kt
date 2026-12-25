@@ -3,7 +3,8 @@ package com.davnozdu.openvision.text
 /** Makes an answer sayable: the voice knows only Cyrillic letters, digits and punctuation. */
 object SpeechText {
     fun prepare(text: String): String {
-        var t = text
+        // The source after a found fact is for the eyes.
+        var t = Regex("\\s*\\((?:\\[[^\\]]+]\\([^)]*\\)[,;\\s]*)+\\)").replace(text, "")
         t = Regex("\\[([^\\]]+)]\\([^)]*\\)").replace(t, "$1")
         t = Regex("https?://\\S+").replace(t, "ссылка")
         t = Regex("[*_`#>|~]+").replace(t, " ")

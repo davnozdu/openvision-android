@@ -80,6 +80,7 @@ class TextTest {
     @Test fun speechTextHasNoMarkupAndNoLatin() {
         assertEquals("Важно: смотрите сайт.", SpeechText.prepare("**Важно**: смотрите [сайт](https://a.b/c)."))
         assertEquals("минус 5 градусов", SpeechText.prepare("-5°C"))
+        assertEquals("Сегодня дождь.", SpeechText.prepare("Сегодня дождь ([chmi.cz](https://www.chmi.cz/?utm_source=openai))."))
         assertEquals("в 21 30, цена 1500 евро", SpeechText.prepare("в 21:30, цена 1 500 €"))
         assertEquals("ю эс би", SpeechText.prepare("USB"))
         assertEquals(false, SpeechText.prepare("Starbucks и Prague Castle").any { it in 'a'..'z' })

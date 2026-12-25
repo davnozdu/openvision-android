@@ -26,6 +26,16 @@ class ResponsesTest {
         assertEquals("look", group.getJSONArray("tools").getJSONObject(0).getString("name"))
     }
 
+    @Test fun chatGptSearchesItself() {
+        val both = JSONArray("""[{"type":"function","function":{"name":"web_search"}},{"type":"function","function":{"name":"look"}}]""")
+        val own = Responses.request("m", emptyList(), both).getJSONArray("tools")
+        assertEquals("web_search", own.getJSONObject(1).getString("type"))
+        assertEquals(1, own.getJSONObject(0).getJSONArray("tools").length())
+        val ours = Responses.request("m", emptyList(), both, ownSearch = false).getJSONArray("tools")
+        assertEquals(1, ours.length())
+        assertEquals(2, ours.getJSONObject(0).getJSONArray("tools").length())
+    }
+
     @Test fun callComesBackAsItCame() {
         val item = JSONObject("""{"type":"function_call","call_id":"c1","namespace":"ochki","name":"look","arguments":"{\"a\":1}"}""")
         val reply = StreamedReply()

@@ -315,7 +315,7 @@ class Assistant(
 
     private fun noKey(): Boolean {
         if (settings.ready) return false
-        say("Сначала укажите ключ доступа к ИИ в настройках.")
+        say(if (settings.providerId == "chatgpt") "Сначала войдите в ChatGPT в настройках." else "Сначала укажите ключ доступа к ИИ в настройках.")
         return true
     }
 
