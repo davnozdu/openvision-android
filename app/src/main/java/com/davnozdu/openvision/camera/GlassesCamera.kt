@@ -60,7 +60,7 @@ class GlassesCamera(
     private var frameRate: Int = 2,
     /** 1080×1920 at 24 frames when there is Wi-Fi: more than the SDK offers, the glasses manage no more frames of this size. */
     private val large: Boolean = false,
-    /** The lens sees much wider than the eye attends: a full photo keeps only the middle, 1/[closer] of each side. The glasses have no zoom of their own. */
+    /** The lens sees much wider than the eye attends: a full photo keeps only the lower middle, 1/[closer] of each side. The glasses have no zoom of their own. */
     private val closer: Float = 1f,
     /** Presses of the camera button and touches of the temple, when Meta lets this app have them. */
     private val onInput: ((InputEvent) -> Unit)? = null,

@@ -22,12 +22,13 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
     /** All of it, turned upright. */
     fun upright(): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, _, _ -> decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
 
-    /** The middle of the picture alone, 1/[factor] of its width and height, in its own full detail. */
+    /** Only 1/[factor] of the width and height, in its own full detail: the middle across, but the lower part, because the eyes
+     * are lowered to what is read or held, and the head with the lens is not. */
     fun closer(factor: Float): Photo {
         if (factor <= 1f) return this
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val w = (info.size.width / factor).toInt(); val h = (info.size.height / factor).toInt()
-            val x = (info.size.width - w) / 2; val y = (info.size.height - h) / 2
+            val x = (info.size.width - w) / 2; val y = info.size.height - h
             decoder.crop = Rect(x, y, x + w, y + h)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
