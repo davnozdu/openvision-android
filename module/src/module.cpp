@@ -1,6 +1,7 @@
 // Loads hook.dex into ChatGPT, and as root starts the feed of the glasses when ChatGPT opens the camera.
 #include <sys/types.h>
 #include "zygisk.hpp"
+#include <algorithm>
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <string>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -30,6 +32,11 @@ static void setTransform(JNIEnv* env, jclass, jobject surface, jint transform) {
     ANativeWindow_release(w);
 }
 
+// Apps that may be offered the glasses at all; which of them really are is chosen in «Очки».
+static bool known(const std::string& app) {
+    return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox";
+}
+
 class OchkiCamera : public zygisk::ModuleBase {
     zygisk::Api* api = nullptr;
     JNIEnv* env = nullptr;
@@ -41,12 +48,12 @@ public:
     void preServerSpecialize(zygisk::ServerSpecializeArgs*) override { api->setOption(zygisk::DLCLOSE_MODULE_LIBRARY); }
 
     void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
-        bool ours = false;
+        std::string app;
         if (args->nice_name) {
             const char* name = env->GetStringUTFChars(args->nice_name, nullptr);
-            if (name) { ours = !strcmp(name, "com.openai.chatgpt"); env->ReleaseStringUTFChars(args->nice_name, name); }
+            if (name) { app = name; app.resize(std::min(app.find(':'), app.size())); env->ReleaseStringUTFChars(args->nice_name, name); }
         }
-        if (ours) {
+        if (known(app) && chosen(app)) {
             int dir = api->getModuleDir();
             int fd = dir < 0 ? -1 : openat(dir, "hook.dex", O_RDONLY | O_CLOEXEC);
             if (dir >= 0) close(dir);
@@ -57,9 +64,8 @@ public:
             }
             if (fd >= 0) close(fd);
             if (!dex.empty()) {
-                root = api->connectCompanion();
-                if (root >= 0 && !api->exemptFd(root)) { close(root); root = -1; }
-            }
+                if (!api->exemptFd(root)) { close(root); root = -1; }
+            } else { close(root); root = -1; }
         }
         if (root < 0) api->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
     }
@@ -72,6 +78,17 @@ public:
     }
 
 private:
+    // Asks the root side, because this process may not read the settings of «Очки». Keeps the connection only for a yes.
+    bool chosen(const std::string& app) {
+        root = api->connectCompanion();
+        if (root < 0) return false;
+        unsigned char length = app.size();
+        char answer = 'n';
+        if (write(root, &length, 1) == 1 && write(root, app.data(), length) == length && read(root, &answer, 1) == 1 && answer == 'y') return true;
+        close(root); root = -1;
+        return false;
+    }
+
     bool load() {
         // The hook reaches hidden parts of the camera framework by reflection.
         jclass vm = env->FindClass("dalvik/system/VMRuntime");
@@ -106,6 +123,19 @@ private:
 
 // Root side: one byte asks for the feed, the answer is the password for it.
 static void companion(int client) {
+    unsigned char length;
+    char name[256];
+    if (read(client, &length, 1) != 1 || recv(client, name, length, MSG_WAITALL) != length) return;
+    std::string app(name, length);
+    // One package on a line; without the file, only ChatGPT.
+    bool yes = false;
+    if (FILE* list = fopen("/data/user/0/com.davnozdu.openvision/files/camera_apps", "re")) {
+        char line[256];
+        while (fgets(line, sizeof line, list)) { line[strcspn(line, "\n")] = 0; yes |= app == line; }
+        fclose(list);
+    } else yes = app == "com.openai.chatgpt" && !access("/data/user/0/com.davnozdu.openvision", F_OK);
+    if (!known(app)) yes = false;
+    if (write(client, yes ? "y" : "n", 1) != 1 || !yes) return;
     char ask;
     while (read(client, &ask, 1) == 1) {
         unsigned char random[16];

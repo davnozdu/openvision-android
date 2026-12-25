@@ -148,8 +148,14 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
             }
         }
     }
-    Card { Toggle("Камера очков в ChatGPT", settings.chatGptCamera) { settings.chatGptCamera = it } }
-    Note("Видеоразговор в ChatGPT получает камеру очков вместо задней камеры телефона. Нужен root и модуль «Очки: камера для ChatGPT».")
+    Title("Камера очков в других приложениях")
+    Card {
+        Settings.CAMERA_APPS.forEachIndexed { i, (name, packages) ->
+            if (i > 0) Divider()
+            Toggle(name, settings.cameraApps.containsAll(packages)) { on -> settings.cameraApps = if (on) settings.cameraApps + packages else settings.cameraApps - packages.toSet() }
+        }
+    }
+    Note("Пока очки надеты, эти приложения видят через них вместо задней камеры телефона. Очки сняты: работает обычная камера. После переключения перезапустите приложение. Нужен root и модуль «Очки: камера для ИИ».")
     OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
     Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
     if (!glasses.ready) Note("Сначала включите режим разработчика для очков в приложении Meta AI, затем нажмите «Подключить».")

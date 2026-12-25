@@ -4,6 +4,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -14,11 +16,19 @@ import com.davnozdu.openvision.camera.GlassesCamera
 import com.davnozdu.openvision.camera.bytes
 import com.meta.wearable.dat.camera.types.VideoQuality
 import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.types.Device
+import com.meta.wearable.dat.core.types.DonState
+import com.meta.wearable.dat.core.types.LinkState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -36,8 +46,8 @@ class FeedService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("feed", "Камера для ChatGPT", NotificationManager.IMPORTANCE_LOW))
-        val note = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setContentTitle("ChatGPT видит через очки").setOngoing(true).build()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("feed", "Камера очков для других приложений", NotificationManager.IMPORTANCE_LOW))
+        val note = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setContentTitle("Камера очков подключена к ИИ").setOngoing(true).build()
         try {
             ServiceCompat.startForeground(this, 2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
@@ -61,10 +71,27 @@ class FeedService : LifecycleService() {
             accept(listening, token)
         }
         client.use {
-            val wanted = Settings(this).chatGptCamera
+            val wanted = worn()
             withContext(Dispatchers.IO) { client.getOutputStream().write(if (wanted) 1 else 0) }
             if (wanted) stream(client)
         }
+    }
+
+    /** Connected and on the head. The quick look at the sound devices spares the wait when the glasses lie in their case. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun worn(): Boolean {
+        val near = getSystemService(AudioManager::class.java).getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .any { it.type in BLUETOOTH && GLASSES.containsMatchIn(it.productName) }
+        if (!near) { Log.i(TAG, "glasses not connected"); return false }
+        Wearables.initialize(applicationContext)
+        var last: Device? = null
+        // The state arrives a moment after the connection, first as «unknown».
+        val known = withTimeoutOrNull(3000) {
+            Wearables.devices.flatMapLatest { ids -> ids.mapNotNull { Wearables.devicesMetadata[it] }.merge() }
+                .onEach { last = it }.first { it.linkState == LinkState.CONNECTED && it.donState != DonState.UNKNOWN }
+        }
+        Log.i(TAG, "glasses: link ${last?.linkState}, worn ${last?.donState}, hinge ${last?.hingeState}")
+        return known?.donState == DonState.DONNED
     }
 
     private fun accept(listening: ServerSocket, token: String): Socket {
@@ -82,7 +109,6 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        Wearables.initialize(applicationContext)
         val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30).also { camera = it }
         val out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         var sending: Job? = null
@@ -113,5 +139,8 @@ class FeedService : LifecycleService() {
 
     override fun onDestroy() { end(); super.onDestroy() }
 
-    private companion object { const val TAG = "FeedService"; const val PORT = 38917 }
+    private companion object { const val TAG = "FeedService"; const val PORT = 38917
+        val BLUETOOTH = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
+        val GLASSES = Regex("ray-?ban|rb meta|meta|oakley", RegexOption.IGNORE_CASE)
+    }
 }

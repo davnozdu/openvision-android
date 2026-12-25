@@ -40,8 +40,11 @@ class Settings(context: Context) {
     /** Off: the microphone opens only at a tap. On: it is always open for the wake phrase, at the cost of both batteries. */
     var alwaysListen by flag("always_listen", false)
     var glassesMic by flag("glasses_mic", true)
-    /** Works only with the root module «Очки: камера для ChatGPT». */
-    var chatGptCamera by flag("chatgpt_camera", true)
+    /** Packages that get the glasses instead of the phone's camera. The root module reads this file when such an app starts. */
+    private val cameraFile = java.io.File(context.applicationContext.filesDir, "camera_apps")
+    var cameraApps: Set<String>
+        get() = if (cameraFile.exists()) cameraFile.readLines().filter { it.isNotBlank() }.toSet() else CAMERA_APPS.first().second.toSet()
+        set(v) = cameraFile.writeText(v.joinToString("\n", postfix = "\n"))
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)
@@ -58,6 +61,7 @@ class Settings(context: Context) {
     }
 
     companion object {
+        val CAMERA_APPS = listOf("ChatGPT" to listOf("com.openai.chatgpt"), "Gemini" to listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox"))
         val PROVIDERS = listOf(
             Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
             Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),

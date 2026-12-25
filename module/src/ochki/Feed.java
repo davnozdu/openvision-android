@@ -76,12 +76,12 @@ final class Feed {
             try {
                 socket.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 500);
                 socket.setTcpNoDelay(true);
-                socket.setSoTimeout(1500);
+                socket.setSoTimeout(4000); // «Очки» find out whether the glasses are worn
                 socket.getOutputStream().write(token);
                 int answer = socket.getInputStream().read();
                 if (answer == 1) { socket.setSoTimeout(0); return socket; }
                 socket.close();
-                if (answer == 0) return null; // switched off in the app
+                if (answer == 0) { Log.i(Hook.TAG, "glasses not worn, the phone's camera stays"); return null; }
                 last = new IOException("refused");
             } catch (IOException e) { last = e; socket.close(); }
             Thread.sleep(100);
@@ -90,7 +90,7 @@ final class Feed {
     }
 
     boolean ready() {
-        try { return !closed && connection.get(4, TimeUnit.SECONDS) != null; }
+        try { return !closed && connection.get(6, TimeUnit.SECONDS) != null; }
         catch (Exception e) { Log.w(Hook.TAG, "no feed, the phone's camera stays", e); return false; }
     }
 
