@@ -182,13 +182,25 @@ class GlassesCamera(
         val opened = added ?: run { close(); throw CameraException("Камера очков не включилась" + reason(lastError)) }
         camera = opened
         if (frameRate > 2) raiseBitrate(opened.stream)
+        if (frameRate > 2 && wifi) askForWifi(opened.stream)
         onStream(opened.stream)
         opened.stream.start().onFailure { error, _ -> lastError = error.description }
-        if (withTimeoutOrNull(CONNECT_MS) { opened.stream.state.first { it == StreamState.STREAMING } } == null) {
+        if (withTimeoutOrNull(if (wifi) 2 * CONNECT_MS else CONNECT_MS) { opened.stream.state.first { it == StreamState.STREAMING } } == null) {
             close()
             throw CameraException("Камера очков не включилась" + reason(lastError))
         }
         return opened
+    }
+
+    /** On iOS the video comes over Wi-Fi; on Android the SDK asks the Meta AI app for Bluetooth only, though it can ask for Wi-Fi Direct as well.
+     * Here it asks for Wi-Fi first and by itself falls back to Bluetooth when Meta AI refuses or the link does not come up. */
+    private fun askForWifi(stream: Stream) {
+        try {
+            val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
+            val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
+            for (owner in listOf(manager, lifecycle)) owner.javaClass.getDeclaredField("targetStates").apply { isAccessible = true }.set(owner, listOf(WIFI, BLUETOOTH))
+            Log.i(TAG, "asking for Wi-Fi first")
+        } catch (e: ReflectiveOperationException) { Log.w(TAG, "the SDK has changed, Bluetooth stays", e) }
     }
 
     /** The SDK asks the glasses for 750 kbit/s at most, whatever the size of the picture, and has no setting for it.
@@ -259,6 +271,11 @@ class GlassesCamera(
     companion object {
         /** Limit for the live video, bit/s. Measured: 1100 keeps 30 frames, at 1300 Bluetooth falls behind after some seconds. */
         @Volatile var bitrate = 1_100_000
+        /** An experiment, switched on from the computer. */
+        @Volatile var wifi = false
+        /** The SDK's own numbers of the links. */
+        private const val WIFI = 2
+        private const val BLUETOOTH = 1
         private const val TAG = "GlassesCamera"
         private const val ACCESS_ATTEMPTS = 3
         private const val SESSION_ATTEMPTS = 10

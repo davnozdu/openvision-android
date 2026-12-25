@@ -58,7 +58,8 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         Wearables.initialize(applicationContext) // Android may bring this screen back alone, without the main one.
         // For measuring from the computer.
         smooth = !intent.getBooleanExtra("sharp", false)
-        intent.getIntExtra("kbit", 0).let { if (it in 250..8000) GlassesCamera.bitrate = it * 1000 }
+        if (intent.hasExtra("wifi")) GlassesCamera.wifi = intent.getBooleanExtra("wifi", false)
+        intent.getIntExtra("kbit", 0).let { if (it in 250..20_000) GlassesCamera.bitrate = it * 1000 }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black).clickable(remember { MutableInteractionSource() }, null, onClick = ::tapped), contentAlignment = Alignment.Center) {
