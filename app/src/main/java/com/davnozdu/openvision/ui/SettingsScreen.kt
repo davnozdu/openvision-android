@@ -442,17 +442,17 @@ private fun PlanFields(settings: Settings) {
     } else {
         Note("Используется план ChatGPT: ${plan.email}")
         OutlinedButton({ attempt { models = settings.client().models(); open = models.isNotEmpty() } }, Modifier.fillMaxWidth(), enabled = job == null) {
-            Text(if (model.isBlank()) "Модель: первая в списке ChatGPT" else "Модель: $model")
+            Text(if (model.isBlank()) "Модель: быстрая, выбирает «Рая»" else "Модель: $model")
         }
-        Note("Название с mini обычно значит быстрее и экономнее, без него умнее и медленнее.")
+        Note("Terra быстрая и хорошо видит картинки, для разговора лучше всего. Luna самая экономная. Sol умнее и медленнее. Astra для самых сложных задач, самая медленная.")
         var thinking by remember { mutableStateOf(settings.thinking) }
         var choosing by remember { mutableStateOf(false) }
         val lengths = listOf("none" to "Сразу, без размышления", "low" to "Коротко", "medium" to "Средне", "high" to "Долго, для сложных вопросов")
         OutlinedButton({ choosing = true }, Modifier.fillMaxWidth()) { Text("Размышление: " + lengths.first { it.first == thinking }.second.lowercase()) }
         DropdownMenu(choosing, { choosing = false }) { for ((id, title) in lengths) DropdownMenuItem({ Text(title) }, { thinking = id; settings.thinking = id; choosing = false }) }
-        Note("Чем дольше размышление, тем позже ответ и тем быстрее тратится лимит. Если модель не умеет отвечать сразу, она думает коротко.")
+        Note("Чем дольше размышление, тем позже ответ и тем быстрее тратится лимит. Совсем без размышления умеют отвечать Terra и Luna, а Sol и Astra тогда думают коротко.")
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text("Первая в списке ChatGPT") }, { model = ""; settings.model = ""; open = false })
+            DropdownMenuItem({ Text("Быстрая, выбирает «Рая»") }, { model = ""; settings.model = ""; open = false })
             for (m in models) DropdownMenuItem({ Text(m) }, { model = m; settings.model = m; open = false })
         }
         OutlinedButton({ browse(ChatGptPlan.USAGE) }, Modifier.fillMaxWidth()) { Text("Расход и лимит для «Раи»") }

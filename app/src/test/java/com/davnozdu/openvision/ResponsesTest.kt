@@ -43,6 +43,14 @@ class ResponsesTest {
         assertEquals(false, Responses.request("m", emptyList(), null, effort = null).has("reasoning"))
     }
 
+    @Test fun picksTheQuickModel() {
+        assertEquals("gpt-6.1-terra", Responses.quick(listOf("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")))
+        assertEquals("gpt-6.3-astra", Responses.quick(listOf("gpt-6.3-astra", "gpt-6.2-sol")))
+        assertEquals(null, Responses.quick(emptyList()))
+        assertEquals(true, Responses.alwaysThinks("gpt-6.2-sol"))
+        assertEquals(false, Responses.alwaysThinks("gpt-6.1-terra"))
+    }
+
     @Test fun callComesBackAsItCame() {
         val item = JSONObject("""{"type":"function_call","call_id":"c1","namespace":"ochki","name":"look","arguments":"{\"a\":1}"}""")
         val reply = StreamedReply()
