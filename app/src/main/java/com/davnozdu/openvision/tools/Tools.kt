@@ -23,8 +23,10 @@ class Tools(private val context: Context, private val settings: Settings) {
     val phone = Phone(context, settings)
     val device = Device(context, settings)
     /** The model is not told about what its owner has not allowed. */
-    fun list(): JSONArray {
-        val all = JSONArray(LIST.toString())
+    /** Without [camera] when the picture is there already, or a second one would be taken. */
+    fun list(camera: Boolean = true): JSONArray {
+        val all = JSONArray()
+        JSONArray(LIST.toString()).let { for (i in 0 until it.length()) if (camera || it.getJSONObject(i).getJSONObject("function").getString("name") != "take_photo") all.put(it.get(i)) }
         if (phone.on) JSONArray(Phone.LIST).let { for (i in 0 until it.length()) all.put(it.get(i)) }
         device.list().forEach(all::put)
         return all

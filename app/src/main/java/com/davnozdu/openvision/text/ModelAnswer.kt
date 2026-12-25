@@ -56,13 +56,13 @@ object ModelAnswer {
     fun prompt(system: String, phrase: String) =
         "<start_of_turn>developer\n$system<end_of_turn>\n<start_of_turn>user\n${Slots.bare(phrase)}<end_of_turn>\n<start_of_turn>model\n"
 
-    fun plain(phrase: String) = Regex("[а-яa-z0-9:]+").findAll(phrase.lowercase().replace('ё', 'е')).joinToString(" ") { it.value }
+    fun plain(phrase: String) = re("[а-яa-z0-9:]+").findAll(phrase.lowercase().replace('ё', 'е')).joinToString(" ") { it.value }
 
     /** From the model comes what is wanted. Times, names and texts it copies badly, so those are taken from the phrase itself. */
     fun read(answer: String, phrase: String): Understood {
         // The engine stops at the name when the rest is not needed.
-        Regex("<start_function_call>call:([a-z_]+)\\{").matchEntire(answer.trim())?.let { return Understood(local = particular(it.groupValues[1], phrase)) }
-        val m = Regex("<start_function_call>call:([a-z_]+)(\\{[^{}]*\\})<end_function_call>").matchEntire(answer.trim()) ?: return Understood()
+        re("<start_function_call>call:([a-z_]+)\\{").matchEntire(answer.trim())?.let { return Understood(local = particular(it.groupValues[1], phrase)) }
+        val m = re("<start_function_call>call:([a-z_]+)(\\{[^{}]*\\})<end_function_call>").matchEntire(answer.trim()) ?: return Understood()
         val args = try { JSONObject(m.groupValues[2]) } catch (_: JSONException) { return Understood() }
         fun text(name: String) = args.optString(name).trim()
         fun known(command: LocalCommand?) = Understood(local = command)
@@ -113,12 +113,12 @@ object ModelAnswer {
         "stop" to "стоп|хват|молч|тих|тиш|стан|прекра|довольн|достат|заткн|отбой|отмен|законч|конч|заверш|не надо|(^| )все( |$)").associate { it.first to Regex(it.second) }
 
     private fun particular(name: String, phrase: String): LocalCommand? = when (name) {
-        "set_timer" -> Slots.timer(phrase)
+        "set_timer" -> if (Slots.undoes(phrase)) null else Slots.timer(phrase)
         "set_reminder" -> Slots.remind(phrase)
         "add_note" -> Slots.note(phrase)
         "set_alarm" -> Slots.alarm(phrase)
         "add_calendar_event" -> Slots.event(phrase)
-        "open_app" -> Slots.app(phrase)?.let { LocalCommand.OpenApp(it) }
+        "open_app" -> if (!Slots.opens(phrase)) null else Slots.app(phrase)?.let { LocalCommand.OpenApp(it) }
         "cancel_timer", "cancel_reminder", "cancel_alarm" -> Slots.cancel(phrase)
         "list_reminders" -> Slots.reminders(phrase)
         "find_notes" -> Slots.notes(phrase)

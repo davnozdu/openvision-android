@@ -95,7 +95,7 @@ class Assistant(
     /** Only the key word itself was said, the rest is still to come: until when it is waited for. */
     private var pending: Keyword? = null
     private var pendingUntil = 0L
-    /** It began with the word «вопрос»: everything goes to the AI, and she listens on after each answer, until «конец связи», «стоп», a tap or [DIALOG_SECONDS] of silence. */
+    /** It began with the word «вопрос»: everything goes to the AI, and she listens on after each answer, until «конец связи», a tap or [DIALOG_SECONDS] of silence; «стоп» only silences her. */
     private var dialog = false
     /** The photo that is on its way from the glasses. */
     private var shooting: Job? = null
@@ -110,6 +110,8 @@ class Assistant(
     fun start() {
         settings.applyKeywords()
         listenOrWait()
+        // Switched while nobody talks: at once. After a talk [listenOrWait] looks at the setting itself.
+        scope.launch { always.collect { on -> if (on != null && !busy() && window?.isActive != true) { listenOrWait(); if (on) microphone(true) } } }
         scope.launch { try { Lessons.load(context) } catch (e: IOException) { Log.w(TAG, "lessons not read", e) } }
     }
 
@@ -118,8 +120,8 @@ class Assistant(
 
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
-        if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) finish()
-        else if (busy() && dialog && Keyword.over(text)) hangUp()
+        if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) hush()
+        else if (busy() && over(text)) hangUp()
         else if (busy() && bargesIn(text)) {
             Log.i(TAG, "broken in upon")
             answer?.cancel()
@@ -142,8 +144,8 @@ class Assistant(
         when {
             // While answering, the microphone also hears the answer: only the wake phrase or «стоп» counts.
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
-                else if (VoiceCommand.of(text) == VoiceCommand.STOP) finish()
-                else if (dialog && Keyword.over(text)) hangUp()
+                else if (VoiceCommand.of(text) == VoiceCommand.STOP) hush()
+                else if (over(text)) hangUp()
                 else if (bargesIn(text)) { interrupt(); handle(BargeIn.words(text, answered())) }
             called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else hear(called)
             state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
@@ -287,6 +289,11 @@ class Assistant(
         keepListening()
     }
 
+    /** «Стоп», «хватит», «спасибо»: a dialog goes on, only its owner's end phrase closes it. */
+    private fun hush() { if (dialog) interrupt() else finish() }
+
+    private fun over(text: String) = dialog && Keyword.over(text) && !Keyword.named(answered())
+
     /** The talk is over: silence, and the microphone closes. */
     private fun finish() {
         answer?.cancel(); window?.cancel()
@@ -344,7 +351,7 @@ class Assistant(
 
     private fun handle(said: String) {
         doubt = null
-        if (Keyword.over(said) || dialog && VoiceCommand.of(said).let { it == VoiceCommand.STOP || it == VoiceCommand.END }) { hangUp(); return }
+        if (Keyword.over(said)) { hangUp(); return }
         val found = Keyword.of(said)
         if (found?.word == Keyword.QUESTION && !dialog) {
             dialog = true
@@ -364,7 +371,7 @@ class Assistant(
         }
         val key = found?.word ?: pending?.takeIf { SystemClock.elapsedRealtime() < pendingUntil }
         pending = null
-        if (found == null && key != null && VoiceCommand.of(said).let { it == VoiceCommand.STOP || it == VoiceCommand.END }) { finish(); return }
+        if (found == null && key != null && VoiceCommand.of(said).let { it == VoiceCommand.STOP || it == VoiceCommand.END }) { hush(); return }
         ordered = key == Keyword.ORDER
         val text = found?.rest ?: said
         fulfilled = false
@@ -376,7 +383,7 @@ class Assistant(
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
         if (key == Keyword.NOTE) { perform(text, Understood(local = LocalCommand.TakeNote(text))); return }
         // In a dialog only what is called a command is one.
-        if (dialog && !ordered) { perform(text, Understood()); return }
+        if (dialog && !ordered) { perform(text, Understood(VoiceCommand.of(text)?.takeIf { it == VoiceCommand.STOP || it == VoiceCommand.END })); return }
         // About a picture: only the AI can see.
         if (LocalCommand.last(text) || LocalCommand.look(text)) { perform(text, Understood()); return }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
@@ -427,7 +434,7 @@ class Assistant(
         awaited = understood.voice == VoiceCommand.CAMERA_ON || understood.voice == VoiceCommand.NEW_CHAT
         fulfilled = understood.voice != null && understood.voice != VoiceCommand.CAMERA_ON && understood.voice != VoiceCommand.NEW_CHAT
         when (understood.voice) {
-            VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
+            VoiceCommand.STOP, VoiceCommand.END -> { hush(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
             VoiceCommand.QUIETER -> { volume(false); return }
             VoiceCommand.NEW_CHAT -> { startAnew(); speak("Начинаем заново."); return }
@@ -596,7 +603,7 @@ class Assistant(
         (LocalCommand.look(question) || LocalCommand.last(question) && shooting?.isActive == true)
 
     /** The picture, the question to the AI and its answer, all aside; she speaks up when it is ready and nobody else is speaking. */
-    private fun answerLater(question: String) {
+    private fun answerLater(question: String, save: Boolean = true) {
         val fresh = !LocalCommand.last(question)
         val before = shooting
         if (fresh) cameraIdle?.cancel()
@@ -605,7 +612,7 @@ class Assistant(
             cameraIdle?.cancel()
             shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
                 closeCameraLater()
-                withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
+                if (save) withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
             }
         }
         if (taking != null) shooting = taking
@@ -615,7 +622,7 @@ class Assistant(
             try {
                 val photo = if (taking != null) taking.await() else { before?.join(); last() }
                 Log.i(TAG, "picture for the question after ${SystemClock.elapsedRealtime() - began} ms")
-                if (withTimeoutOrNull(READ_MS) { converse(question, photo) { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
+                if (withTimeoutOrNull(READ_MS) { converse(question, photo, if (!fresh) "" else if (save) "Снимок к этой просьбе уже сделан и сохранён в галерею" else "Снимок к этой просьбе уже сделан") { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
             } catch (e: CameraException) { said.clear(); said.append(e.message.orEmpty())
             } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); said.clear(); said.append("Про снимок ответить не получилось: нет связи с ИИ.")
             } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); said.clear(); said.append("Про снимок ответить не получилось.")
@@ -804,7 +811,7 @@ class Assistant(
         try { History.save(context, Conversation(startedAt, lines), settings.keepTalks) } catch (e: IOException) { Log.w(TAG, "history not saved", e) }
     }
 
-    private suspend fun converse(question: String, photo: Photo? = null, onText: (String) -> Unit) {
+    private suspend fun converse(question: String, photo: Photo? = null, note: String = "", onText: (String) -> Unit) {
         if (noKey()) return
         tools.phone.heard(question)
         val talk = startedAt
@@ -816,21 +823,22 @@ class Assistant(
         val shown = photo ?: picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else null
         if (photo == null) picture = null
         if (shown != null) keep(shown, false)
-        turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(question, shown.whole()) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
+        turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(if (note.isEmpty()) question else "$question\n\n[$note]", shown.whole()) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
         // Sent along with the question, but not kept in the talk: tomorrow it is out of date.
         val facts = if (shown != null) "" else tools.facts(question)
         if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
         val asked = if (facts.isEmpty()) turn.first() else LlmClient.message("user", "$question\n\n[Данные с телефона к этому вопросу]\n$facts")
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + asked + turn.drop(1)
-            val reply = llm.reply(messages, tools.list().takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
+            val reply = llm.reply(messages, tools.list(camera = photo == null).takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
             turn += reply.message()
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
             // The AI wants to see: the whole picture in full size comes aside, and the question goes with it.
             if (photo == null && !state.value.cameraOn && calls.all { it.name == "take_photo" }) {
                 if (reply.content.isBlank()) say("Снимаю. Посмотрю и отвечу.")
-                answerLater(question)
+                // What it only looks at does not belong into the gallery.
+                answerLater(question, calls.any { it.arguments.optBoolean("save") })
                 fulfilled = true
                 return
             }
@@ -991,6 +999,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val VERDICT_SECONDS = 2
         /** So long a dialog waits for the next words. */
         private const val DIALOG_SECONDS = 30
+        /** «Ждать обращения голосом» as it was just switched in the settings. */
+        val always = MutableStateFlow<Boolean?>(null)
         private const val DIALOG_ON = "Режим диалога."
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L

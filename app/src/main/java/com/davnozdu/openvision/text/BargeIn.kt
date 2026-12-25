@@ -17,13 +17,16 @@ object BargeIn {
 
     /** What the owner said, without a piece of the answer that was heard before it. */
     fun words(heard: String, answer: String): String {
-        val all = heard.trim().split(Regex("\\s+"))
+        val all = heard.trim().split(re("\\s+"))
         val own = own(answer)
         val lead = all.takeWhile { w -> words(w).all { p -> own.any { Matcher.same(it, p) } } }.size
         // A word or two in common is chance: «а что это».
         return if (lead >= 3) all.drop(lead).joinToString(" ") else heard.trim()
     }
 
-    private fun own(answer: String) = words(answer + " " + SpeechText.prepare(answer)).toSet()
+    /** Asked for with every new word that is heard, while the answer stays the same. */
+    @Volatile private var last: Pair<String, Set<String>> = "" to emptySet()
+    private fun own(answer: String): Set<String> = last.takeIf { it.first == answer }?.second
+        ?: words(answer + " " + SpeechText.prepare(answer)).toSet().also { last = answer to it }
     private fun words(text: String) = ModelAnswer.plain(text).split(' ', ':').filter { it.isNotEmpty() }
 }

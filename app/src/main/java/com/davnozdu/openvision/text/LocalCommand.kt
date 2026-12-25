@@ -112,20 +112,20 @@ sealed interface LocalCommand {
             val (asked, fine) = fine(utterance)
             val (rest, phone) = lens(asked)
             if (photo.matches(plainly(rest.split(' ').filter { it !in filler }.joinToString(" ")))) return Photo(phone, fine)
-            val text = Regex("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
+            val text = re("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
             return when {
-                Regex("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
-                Regex("^(какое|какая) (сегодня )?(число|дата|день)( сегодня)?$|^какой (сегодня )?день( недели)?( сегодня)?$").matches(text) -> Date
-                Regex("^(какой |сколько )?(заряд|зарядки|зарядка|батареи|батарея)( у)?( телефона| на телефоне| батареи| осталось)*$").matches(text) -> Battery
-                Regex("^где я( нахожусь)?$|^(какой|назови) (это |мой )?адрес$|^на какой я улице$").matches(text) -> Place
-                Regex("^(кто( мне)? звонил|(есть |какие |прочитай |покажи )?пропущенные( звонки| вызовы)?)$").matches(text) -> MissedCalls
-                Regex("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
-                Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$|^чем я занят (сегодня|завтра|послезавтра)$").matches(text) ->
+                re("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
+                re("^(какое|какая) (сегодня )?(число|дата|день)( сегодня)?$|^какой (сегодня )?день( недели)?( сегодня)?$").matches(text) -> Date
+                re("^(какой |сколько )?(заряд|зарядки|зарядка|батареи|батарея)( у)?( телефона| на телефоне| батареи| осталось)*$").matches(text) -> Battery
+                re("^где я( нахожусь)?$|^(какой|назови) (это |мой )?адрес$|^на какой я улице$").matches(text) -> Place
+                re("^(кто( мне)? звонил|(есть |какие |прочитай |покажи )?пропущенные( звонки| вызовы)?)$").matches(text) -> MissedCalls
+                re("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
+                re("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$|^чем я занят (сегодня|завтра|послезавтра)$").matches(text) ->
                     Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
-                Regex("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)( на телефоне)?$|^посвети( под ноги)?$").matches(text) -> Torch(Regex("^(включи|зажги|посвети)").containsMatchIn(text))
-                Regex("^((включи|поставь|переключи|верни)( на)? )?(следующ|предыдущ)[а-я]+ (трек|песн[юя]|композици[юя])$").matches(text) -> Media(if ("следующ" in text) "next" else "prev")
-                Regex("^(поставь )?(музыку )?(на )?паузу?$").matches(text) -> Media("pause")
-                Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
+                re("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)( на телефоне)?$|^посвети( под ноги)?$").matches(text) -> Torch(re("^(включи|зажги|посвети)").containsMatchIn(text))
+                re("^((включи|поставь|переключи|верни)( на)? )?(следующ|предыдущ)[а-я]+ (трек|песн[юя]|композици[юя])$").matches(text) -> Media(if ("следующ" in text) "next" else "prev")
+                re("^(поставь )?(музыку )?(на )?паузу?$").matches(text) -> Media("pause")
+                re("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
                 else -> {
                     timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }
                     remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } } ?: particular(utterance)
@@ -137,11 +137,11 @@ sealed interface LocalCommand {
         private fun particular(utterance: String): LocalCommand? {
             val text = Slots.trimmed(utterance)
             return when {
-                Regex("^(добавь|запиши|внеси|поставь|создай|занеси|запланируй) .*календар").containsMatchIn(text) -> Slots.event(utterance)
-                Regex("^(напомни|(поставь|создай|сделай|добавь) (мне )?напоминание) ").containsMatchIn(text) -> Slots.remind(utterance)
-                Regex("^((поставь|заведи|установи) )?будильник |^разбуди ").containsMatchIn(text) -> Slots.alarm(utterance)
-                Regex("^(запиши|создай|сделай|добавь) (мне |себе )?(в )?(новую )?(заметк[уи]|блокнот) |^(запиши|пометь|отметь) себе ").containsMatchIn(text) -> Slots.note(utterance)
-                Regex("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) && Slots.app(text) != null -> Slots.app(text)?.let { OpenApp(it) }
+                re("^(добавь|запиши|внеси|поставь|создай|занеси|запланируй) .*календар").containsMatchIn(text) -> Slots.event(utterance)
+                re("^(напомни|(поставь|создай|сделай|добавь) (мне )?напоминание) ").containsMatchIn(text) -> Slots.remind(utterance)
+                re("^((поставь|заведи|установи) )?будильник |^разбуди ").containsMatchIn(text) -> Slots.alarm(utterance)
+                re("^(запиши|создай|сделай|добавь) (мне |себе )?(в )?(новую )?(заметк[уи]|блокнот) |^(запиши|пометь|отметь) себе ").containsMatchIn(text) -> Slots.note(utterance)
+                re("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) && Slots.app(text) != null -> Slots.app(text)?.let { OpenApp(it) }
                 Slots.otherApp(utterance) != null -> Slots.otherApp(utterance)?.let { OpenApp(it) }
                 else -> Slots.cancel(utterance) ?: Slots.reminders(utterance) ?: Slots.notes(utterance)
             }

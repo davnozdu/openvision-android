@@ -171,15 +171,28 @@ class VideoRecorder(private val context: Context) {
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Очки")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }) ?: throw IOException("Галерея недоступна")
-        val file = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Галерея недоступна")
-        val motion = try { context.getExternalFilesDir("motion")?.let { File(it, "$name.csv").bufferedWriter() } } catch (e: IOException) { Log.w(TAG, "no motion file", e); null }
-        val p = Piece(uri, file, MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), startUs, motion)
-        p.video = p.muxer.addTrack(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
-            setByteBuffer("csd-0", ByteBuffer.wrap(config))
-        })
-        soundFormat?.let { p.sound = p.muxer.addTrack(it) }
-        p.muxer.start()
-        return p
+        var file: ParcelFileDescriptor? = null
+        var muxer: MediaMuxer? = null
+        var motion: Writer? = null
+        try {
+            file = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Галерея недоступна")
+            motion = try { context.getExternalFilesDir("motion")?.let { File(it, "$name.csv").bufferedWriter() } } catch (e: IOException) { Log.w(TAG, "no motion file", e); null }
+            muxer = MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val p = Piece(uri, file, muxer, startUs, motion)
+            p.video = muxer.addTrack(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
+                setByteBuffer("csd-0", ByteBuffer.wrap(config))
+            })
+            soundFormat?.let { p.sound = p.muxer.addTrack(it) }
+            muxer.start()
+            return p
+        } catch (e: Exception) {
+            // Nothing half begun is left in the gallery.
+            muxer?.release()
+            runCatching { motion?.close() }
+            runCatching { file?.close() }
+            resolver.delete(uri, null, null)
+            throw e
+        }
     }
 
     private fun finishPiece() {

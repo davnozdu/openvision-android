@@ -36,6 +36,9 @@ enum class Keyword(val title: String, val usual: String) {
         fun of(text: String): Found? = entries.filter { it != END }.flatMap { k -> k.known().mapNotNull { r -> r.find(text)?.let { k to it.range.last + 1 } } }
             .maxByOrNull { it.second }?.let { (k, end) -> Found(k, text.substring(end).trim()) }
 
+        /** She says the end phrase herself, so hearing it proves nothing. */
+        fun named(answer: String) = ModelAnswer.plain(answer).let { said -> END.phrases.any { it in said } }
+
         /** «Спасибо, конец связи». */
         fun over(text: String): Boolean {
             val said = ModelAnswer.plain(text)

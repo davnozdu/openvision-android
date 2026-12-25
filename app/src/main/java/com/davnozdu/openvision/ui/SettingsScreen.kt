@@ -376,7 +376,7 @@ private fun QuickCommands(settings: Settings) {
     Note("Просьбу разбирают по очереди. Сначала телефон узнаёт знакомые слова, сразу и без модели. Если не узнал, смотрит маленькая модель на телефоне. Всё остальное уходит в большой ИИ.")
     Title("Ключевые слова")
     for (k in Keyword.entries) Field(k.title, settings.keywords(k), lines = if (k == Keyword.QUESTION) 3 else 1) { settings.keywords(k, it) }
-    Note("Через запятую, сколько нужно. Начните фразу с такого слова, и «Рая» поймёт, чего вы хотите: «Вопрос, почему небо синее?», «Команда, включи фонарик». Со слова «вопрос» или «диалог» начинается диалог: «Рая» скажет «Режим диалога» и слушает дальше после каждого ответа, пока вы не скажете «конец связи» или «стоп», не коснётесь дужки или не промолчите 30 секунд. Пустое поле вернёт обычные слова.")
+    Note("Через запятую, сколько нужно. Начните фразу с такого слова, и «Рая» поймёт, чего вы хотите: «Вопрос, почему небо синее?», «Команда, включи фонарик». Со слова «вопрос» или «диалог» начинается диалог: «Рая» скажет «Режим диалога» и слушает дальше после каждого ответа, пока вы не скажете «конец связи», не коснётесь дужки или не промолчите 30 секунд. «Стоп» только прерывает ответ. Пустое поле вернёт обычные слова.")
     Title("Модель")
     if (size > 0) {
         Card { Toggle("Маленькая модель", settings.ownModel) { settings.ownModel = it } }
@@ -392,6 +392,7 @@ private fun QuickCommands(settings: Settings) {
     Button({
         scope.launch {
             val first = Wording.understand(context, phrase, Lessons.load(context))
+            settings.applyKeywords()
             CommandModel.warm(context)
             val reply = CommandModel.ask(context, phrase)
             val second = reply?.let { ModelAnswer.read(it.text, phrase) }
@@ -443,7 +444,7 @@ private fun Taught(settings: Settings, phrase: String) {
 @Composable
 private fun Talk(settings: Settings) {
     var always by remember { mutableStateOf(settings.alwaysListen) }
-    Card { Toggle("Ждать обращения голосом", always) { always = it; settings.alwaysListen = it } }
+    Card { Toggle("Ждать обращения голосом", always) { always = it; settings.alwaysListen = it; Assistant.always.value = it } }
     Note(if (always) "Микрофон очков открыт всё время. Это заметно расходует батарею очков и телефона."
         else "Микрофон закрыт, пока вы не нажмёте на очки, на сферу или «Спросить» в уведомлении. После разговора он снова закрывается.")
     if (always) {

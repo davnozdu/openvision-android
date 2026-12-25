@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -80,6 +82,8 @@ class FeedService : LifecycleService() {
         end()
         job = lifecycleScope.launch {
             try { serve(token) } catch (e: IOException) { Log.i(TAG, "ended: ${e.message}") }
+            // Ended by the next one, which has begun already: what is open now is not ours.
+            if (!isActive) return@launch
             end()
             stopSelf(startId)
         }
@@ -154,7 +158,7 @@ class FeedService : LifecycleService() {
             // ChatGPT sends nothing more: this returns when it closes the camera.
             withContext(Dispatchers.IO) { client.getInputStream().read() }
         } catch (e: CameraException) { Log.w(TAG, "glasses", e)
-        } finally { better?.cancel(); sending?.cancel() }
+        } finally { better?.cancel(); if (currentCoroutineContext().isActive) sending?.cancel() }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

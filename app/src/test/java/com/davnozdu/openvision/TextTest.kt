@@ -386,4 +386,14 @@ class TextTest {
         assertEquals("ю эс би", SpeechText.prepare("USB"))
         assertEquals(false, SpeechText.prepare("Starbucks и Prague Castle").any { it in 'a'..'z' })
     }
+
+    /** The small model may name the wrong command; the phrase itself decides. */
+    @Test fun wrongGuessesAreNotCarriedOut() {
+        fun read(name: String, phrase: String) = ModelAnswer.read("<start_function_call>call:$name{", phrase).local
+        for (t in listOf("Закрой телеграм", "Не открывай ютуб", "Что мне пришло в телеграм")) assertNull(t, read("open_app", t))
+        for (t in listOf("Зайди в телеграм", "Открой-ка телеграм")) assertEquals(t, LocalCommand.OpenApp("telegram"), read("open_app", t))
+        for (t in listOf("Отмени таймер на 5 минут", "Не ставь таймер на 5 минут")) assertNull(t, read("set_timer", t))
+        assertEquals(LocalCommand.Remind(10, "Время вышло"), read("set_timer", "Засеки десять минут для пасты"))
+        assertTrue(Keyword.named("Чтобы закончить, скажите: конец связи."))
+    }
 }

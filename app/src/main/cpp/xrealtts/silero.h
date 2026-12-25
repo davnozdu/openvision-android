@@ -365,6 +365,40 @@ static inline float quantize_row_f32_i8(const float *x, int8_t *q, int K) {
     return scale;
 }
 
+#if defined(__ARM_NEON) && (defined(__ANDROID__) || defined(__APPLE__))
+#define XTTS_DOTPROD 1
+#ifdef __ANDROID__
+#include <sys/auxv.h>
+static inline int has_dotprod(void) {
+    static int known = -1; /* the same answer from every thread */
+    int k = __atomic_load_n(&known, __ATOMIC_RELAXED);
+    if (k < 0) { k = (getauxval(AT_HWCAP) >> 20) & 1; /* HWCAP_ASIMDDP */ __atomic_store_n(&known, k, __ATOMIC_RELAXED); }
+    return k;
+}
+#else
+static inline int has_dotprod(void) { return 1; }
+#endif
+
+/* The same sums with one instruction instead of three; older processors do not have it, so it is asked for at run time.
+ * Returns how much of K is done. */
+__attribute__((target("arch=armv8.2-a+dotprod"), noinline))
+static int gemm4x4_i8_dot(const int8_t *const w[4], const int8_t *const x[4], int K, int32_t out[4][4]) {
+    int32x4_t c[4][4];
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) c[i][j] = vdupq_n_s32(0);
+    int k = 0;
+    for (; k + 16 <= K; k += 16) {
+        int8x16_t w0 = vld1q_s8(w[0] + k), w1 = vld1q_s8(w[1] + k), w2 = vld1q_s8(w[2] + k), w3 = vld1q_s8(w[3] + k);
+        for (int i = 0; i < 4; i++) {
+            int8x16_t v = vld1q_s8(x[i] + k);
+            c[i][0] = vdotq_s32(c[i][0], v, w0); c[i][1] = vdotq_s32(c[i][1], v, w1);
+            c[i][2] = vdotq_s32(c[i][2], v, w2); c[i][3] = vdotq_s32(c[i][3], v, w3);
+        }
+    }
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) out[i][j] = vaddvq_s32(c[i][j]);
+    return k;
+}
+#endif
+
 /* 4x4 INT8 x INT8 -> INT32 NEON microkernel (ARMv8.0 Cortex-A53: vmull_s8 + vmlal_s8 + vpadalq_s16).
  * Computes 256 MACs per 8x 128-bit vector loads (4x higher arithmetic density than FP32)!
  * Safe from int16 overflow: max |127*127 + 127*127| = 32258 < 32767. */
@@ -372,6 +406,13 @@ static inline void gemm4x4_i8(const int8_t *w0, const int8_t *w1, const int8_t *
                               const int8_t *x0, const int8_t *x1, const int8_t *x2, const int8_t *x3,
                               int K, int32_t out[4][4]) {
     int k = 0;
+#ifdef XTTS_DOTPROD
+    if (has_dotprod()) {
+        const int8_t *const w[4] = {w0, w1, w2, w3}, *const x[4] = {x0, x1, x2, x3};
+        k = gemm4x4_i8_dot(w, x, K, out);
+        goto tail;
+    }
+#endif
 #ifdef __ARM_NEON
     int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0), c02 = vdupq_n_s32(0), c03 = vdupq_n_s32(0);
     int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0), c12 = vdupq_n_s32(0), c13 = vdupq_n_s32(0);
@@ -405,6 +446,9 @@ static inline void gemm4x4_i8(const int8_t *w0, const int8_t *w1, const int8_t *
     out[3][0] = vaddvq_s32(c30); out[3][1] = vaddvq_s32(c31); out[3][2] = vaddvq_s32(c32); out[3][3] = vaddvq_s32(c33);
 #else
     memset(out, 0, 16 * sizeof(int32_t));
+#endif
+#ifdef XTTS_DOTPROD
+tail:
 #endif
     for (; k < K; k++) {
         int32_t fw0 = w0[k], fw1 = w1[k], fw2 = w2[k], fw3 = w3[k];

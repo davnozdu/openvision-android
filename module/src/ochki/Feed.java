@@ -136,6 +136,7 @@ final class Feed {
             targets.clear();
             EGL14.eglDestroySurface(display, idle);
             EGL14.eglDestroyContext(display, context);
+            decoded.release();
             picture.release();
             // The display is shared with the rest of the app, so it is not terminated.
             display = null;
@@ -195,6 +196,8 @@ final class Feed {
         GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0);
         if (ok[0] == 0) throw new IllegalStateException(GLES20.glGetShaderInfoLog(s));
         GLES20.glAttachShader(program, s);
+        // It goes together with the program.
+        GLES20.glDeleteShader(s);
     }
 
     private static final FloatBuffer CORNERS = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().put(new float[] {-1, -1, 1, -1, -1, 1, 1, 1});

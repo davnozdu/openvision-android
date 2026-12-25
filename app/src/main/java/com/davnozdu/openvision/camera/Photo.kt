@@ -48,7 +48,8 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
             if (longest > side) decoder.setTargetSize(info.size.width * side / longest, info.size.height * side / longest)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
+        // Up to 48 MB outside the heap: not left for the collector.
+        try { return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray() } finally { bitmap.recycle() }
     }
 
     /** Puts the original into the phone's gallery, album «Очки». */

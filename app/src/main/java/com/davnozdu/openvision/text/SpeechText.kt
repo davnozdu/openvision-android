@@ -4,18 +4,18 @@ package com.davnozdu.openvision.text
 object SpeechText {
     fun prepare(text: String): String {
         // The source after a found fact is for the eyes.
-        var t = Regex("\\s*\\((?:\\[[^\\]]+]\\([^)]*\\)[,;\\s]*)+\\)").replace(text, "")
-        t = Regex("\\[([^\\]]+)]\\([^)]*\\)").replace(t, "$1")
-        t = Regex("https?://\\S+").replace(t, "ссылка")
-        t = Regex("[*_`#>|~]+").replace(t, " ")
-        t = Regex("(?m)^\\s*[-•]\\s+").replace(t, "")
-        t = Regex("(\\d)[ \\u00a0\\u202f](?=\\d{3}(?!\\d))").replace(t, "$1")
-        t = Regex("(\\d+):(\\d{2})(?!\\d)").replace(t) { m -> m.groupValues[1] + " " + minutes(m.groupValues[2]) }
-        t = Regex("(\\d+)[.,](\\d+)").replace(t, "$1 и $2")
-        t = Regex("(?<=^|[\\s(])[-−–](?=\\d)").replace(t, "минус ")
+        var t = re("\\s*\\((?:\\[[^\\]]+]\\([^)]*\\)[,;\\s]*)+\\)").replace(text, "")
+        t = re("\\[([^\\]]+)]\\([^)]*\\)").replace(t, "$1")
+        t = re("https?://\\S+").replace(t, "ссылка")
+        t = re("[*_`#>|~]+").replace(t, " ")
+        t = re("(?m)^\\s*[-•]\\s+").replace(t, "")
+        t = re("(\\d)[ \\u00a0\\u202f](?=\\d{3}(?!\\d))").replace(t, "$1")
+        t = re("(\\d+):(\\d{2})(?!\\d)").replace(t) { m -> m.groupValues[1] + " " + minutes(m.groupValues[2]) }
+        t = re("(\\d+)[.,](\\d+)").replace(t, "$1 и $2")
+        t = re("(?<=^|[\\s(])[-−–](?=\\d)").replace(t, "минус ")
         for ((sign, word) in signs) t = t.replace(sign, " $word ")
-        t = Regex("[A-Za-z]+").replace(t) { latin(it.value) }
-        return t.replace(Regex("[ \\t\\u00a0]+"), " ").replace(Regex(" (?=[.,!?…;:])"), "").trim()
+        t = re("[A-Za-z]+").replace(t) { latin(it.value) }
+        return t.replace(re("[ \\t\\u00a0]+"), " ").replace(re(" (?=[.,!?…;:])"), "").trim()
     }
 
     private fun minutes(m: String) = when { m == "00" -> "ровно"; m[0] == '0' -> "ноль ${m[1]}"; else -> m }

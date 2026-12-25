@@ -31,7 +31,7 @@ object Slots {
             out += if (round >= 0) "${(round + 2) * 10}" else if (unit >= 0) "$unit" else raw
         }
         // «минут через двадцать»
-        return out.joinToString(" ").replace(Regex("(^| )(минут|$HOURS) через (\\d+)(?= |$)"), "$1через $3 $2")
+        return out.joinToString(" ").replace(re("(^| )(минут|$HOURS) через (\\d+)(?= |$)"), "$1через $3 $2")
     }
 
     /** The phrase without the words that mean nothing at its ends. */
@@ -75,7 +75,7 @@ object Slots {
             return at(if (m.groupValues[1].isEmpty()) 13 else 1, m.groupValues[3].ifEmpty { "0" }.toInt(), m.groupValues[1])?.let { Found(it, m.range) }
         }
         // «купить 2 кабеля»: a bare number is a time only with «в», «на», an hour or a part of the day.
-        val all = hours.findAll(text).filter { m -> m.groupValues[3].isNotEmpty() || Regex("^ ?(на|в|к) ").containsMatchIn(m.value) }.toList()
+        val all = hours.findAll(text).filter { m -> m.groupValues[3].isNotEmpty() || re("^ ?(на|в|к) ").containsMatchIn(m.value) }.toList()
         val m = all.singleOrNull() ?: return null
         val minute = m.groupValues[5].ifEmpty { "0" }.toInt()
         return at(m.groupValues[1].toInt(), minute, m.groupValues[3])?.let { Found(it, m.range) }
@@ -116,7 +116,7 @@ object Slots {
         return (span(text, "на") ?: span(text, "через") ?: span(text, ""))?.let { LocalCommand.Remind(it.value, "Время вышло") }
     }
 
-    private fun String.without(range: IntRange) = (substring(0, range.first) + " " + substring(range.last + 1)).replace(Regex(" +"), " ").trim()
+    private fun String.without(range: IntRange) = (substring(0, range.first) + " " + substring(range.last + 1)).replace(re(" +"), " ").trim()
 
     private val note = Regex("^(?:(?:запиши|создай|сделай|добавь|запомни|пометь|отметь|занеси|внеси|новая)(?: (?:мне|себе|в|новую|одну))*(?: (?:заметку|заметки|заметка|блокнот))?)(?: (?:что|про то что))? ")
     private val remind = Regex("^(?:(?:поставь|создай|сделай|добавь|заведи|установи) (?:мне )?(?:напоминание|напоминалку)|напомни(?:те)?|напомнить)(?: мне)?(?= )")
@@ -134,8 +134,8 @@ object Slots {
         val text = figures(trimmed(phrase))
         val order = remind.find(text)
         // «через час напомни про стирку»: the time may come first.
-        val said = if (order != null) text.substring(order.range.last + 1).trim() else Regex("(^.*) (?:напомни|напомнить)(?: мне)? (.+$)").matchEntire(text)?.let { it.groupValues[1] + " " + it.groupValues[2] } ?: return null
-        if (otherDay.containsMatchIn(said.replace(Regex("через \\d+ (час|минут)\\S*"), "")) || days(said) != null) return null
+        val said = if (order != null) text.substring(order.range.last + 1).trim() else re("(^.*) (?:напомни|напомнить)(?: мне)? (.+$)").matchEntire(text)?.let { it.groupValues[1] + " " + it.groupValues[2] } ?: return null
+        if (otherDay.containsMatchIn(said.replace(re("через \\d+ (час|минут)\\S*"), "")) || days(said) != null) return null
         span(said, "через")?.let { s ->
             if (day(said) != null) return null
             return text(said.without(s.at), phrase)?.let { LocalCommand.Remind(s.value, it) }
@@ -211,7 +211,7 @@ object Slots {
         val kind = when { m.groupValues[2].startsWith("тайм") -> LocalCommand.Kind.TIMER; m.groupValues[2].startsWith("буд") -> LocalCommand.Kind.ALARM; else -> LocalCommand.Kind.REMINDER }
         val all = m.groupValues[1].isNotEmpty()
         val rest = m.groupValues[3]
-        if (rest.isEmpty()) return if (all || !Regex("[ыи]$|ия$").containsMatchIn(m.groupValues[2])) LocalCommand.Cancel(kind, all) else null
+        if (rest.isEmpty()) return if (all || !re("[ыи]$|ия$").containsMatchIn(m.groupValues[2])) LocalCommand.Cancel(kind, all) else null
         if (all) return null
         return when (kind) {
             LocalCommand.Kind.TIMER -> null
@@ -232,7 +232,7 @@ object Slots {
     private val ring = Regex("(^| )(позвони|звони|звякни|набери|набрать|вызови|соедини|дозвонись|перезвони)")
 
     /** «набери-ка маму в Чехии» → «набери маму чехия»: whom, the contacts decide. */
-    fun call(phrase: String): String? = bare(phrase).takeIf { ring.containsMatchIn(it) && !Regex("(^| )не |\\d").containsMatchIn(it) }?.split(' ')?.filter { it !in setOf("в", "на", "по", "номер", "телефон") }?.joinToString(" ") { w ->
+    fun call(phrase: String): String? = bare(phrase).takeIf { ring.containsMatchIn(it) && !re("(^| )не |\\d").containsMatchIn(it) }?.split(' ')?.filter { it !in setOf("в", "на", "по", "номер", "телефон") }?.joinToString(" ") { w ->
         when { w.startsWith("чеш") || w.startsWith("чехи") -> "чехия"; w.startsWith("русск") || w.startsWith("росси") -> "россия"; w.startsWith("сотов") -> "мобильный"; else -> w }
     }
 
@@ -240,7 +240,7 @@ object Slots {
     private val apps = linkedMapOf("maps" to "карт|навигатор|навигаци", "gallery" to "галере|фотографи", "browser" to "браузер|интернет|хром", "mail" to "почт|джимейл",
         "messages" to "сообщени|смс", "calendar" to "календар", "contacts" to "контакт|адресн", "music" to "музык|плеер", "calculator" to "калькулятор", "camera" to "камер",
         "settings" to "настройк|параметр", "clock" to "час|будильник", "telegram" to "телеграм|телега|телегу|telegram", "whatsapp" to "ватсап|вацап|вотсап|whatsapp", "youtube" to "ютуб|ютьюб|ютюб|youtube",
-        "spotify" to "спотифай|spotify", "instagram" to "инстаграм|инсту|instagram", "translator" to "переводчик").mapValues { (_, v) -> Regex("(^| )($v)") }
+        "spotify" to "спотифай|spotify", "instagram" to "инстаграм|инсту|instagram", "translator" to "переводчик").mapValues { (_, v) -> re("(^| )($v)") }
 
     /** The app that the phrase itself names, and only it: the small model guesses. */
     fun app(phrase: String): String? = ModelAnswer.plain(phrase).let { text -> apps.entries.filter { it.value.containsMatchIn(text) }.singleOrNull()?.key }
@@ -253,11 +253,20 @@ object Slots {
     private val on = Regex("(^| )(включ|вруб|запус|зажг|начн|начин|посвет|откр|веди|снима)")
     private val off = Regex("(^| )(выключ|отключ|выруб|погас|потуш|стоп|останов|закр|законч|заканч|заверш|прекрат|хватит|переста|убер|больше не)")
 
+    private val undo = Regex("(^| )(не|нельзя)( |$)|(^| )(отмен|удал|убер|убра|сброс|сними|снять|выключ|отключ|останов|прекрат|закр)")
+    /** «отмени таймер на 5 минут» sets none, whatever the model says. */
+    fun undoes(phrase: String) = undo.containsMatchIn(ModelAnswer.plain(phrase))
+
+    private val open = Regex("(^| )(откр|отвори|запус|включ|вруб|зайди|зайти|заход|перейд|перейти|покаж|разверн|вызов|давай|нуж(ен|на|но|ны)( |$)|хочу)")
+    private val asks = Regex("(^| )(что|кто|кого|сколько|когда|почему|зачем|как|где|какой|какая|какие|есть ли)( |$)")
+    /** «Что мне пришло в телеграм» names the app too, but does not ask for it to be opened. */
+    fun opens(phrase: String) = ModelAnswer.plain(phrase).let { open.containsMatchIn(it) && !asks.containsMatchIn(it) } && !undoes(phrase)
+
     /** «выключи» was not «включи», whatever the model says; and «не включай» is no order at all. */
     fun agrees(phrase: String, turnsOn: Boolean?): Boolean {
         val text = ModelAnswer.plain(phrase)
         val ends = off.containsMatchIn(text)
-        if (Regex("(^| )(не|нельзя)( |$)").containsMatchIn(text) && !(turnsOn == false && ends)) return false
+        if (re("(^| )(не|нельзя)( |$)").containsMatchIn(text) && !(turnsOn == false && ends)) return false
         return when (turnsOn) { null -> true; true -> !ends; false -> ends || !on.containsMatchIn(text) }
     }
 }

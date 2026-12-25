@@ -22,6 +22,7 @@ jobs:
       - run: mkdir -p native-libs/arm64-v8a/llama && touch native-libs/arm64-v8a/libtinyasr.a native-libs/arm64-v8a/llama/libllama.a
       - run: ./gradlew testDebugUnitTest --stacktrace
   module:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

@@ -37,11 +37,14 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
     @Volatile var headset: AudioDeviceInfo? = null
     private var trackFor: AudioDeviceInfo? = null
     private var opened: AudioTrack? = null
+    /** Samples given to [opened] since it was built or emptied: its own position counts from there too. */
+    private var written = 0
 
     private fun track(): AudioTrack {
         val wanted = headset
         opened?.let { if (trackFor?.id == wanted?.id) return it; it.release() }
         trackFor = wanted
+        written = 0
         return build(wanted).also { opened = it }
     }
 
@@ -51,7 +54,11 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
             .setUsage(if (headset != null) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA).build())
         .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(NativeTts.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build().apply { if (headset != null) preferredDevice = headset }
+        .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build().apply {
+            if (headset != null) preferredDevice = headset
+            // Otherwise it begins only when the buffer is full, and a short tone never fills it.
+            setStartThresholdInFrames(STEP)
+        }
 
     init {
         scope.launch(Dispatchers.Default.limitedParallelism(1)) {
@@ -64,7 +71,7 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
                     } catch (e: IllegalStateException) { Log.e(TAG, "synthesis failed", e); ShortArray(0) }
                     sounds.send(Phrase(phrase.generation, null, pcm))
                 }
-            } finally { engine?.close() }
+            } finally { engine?.close(); sounds.close() }
         }
         scope.launch(Dispatchers.IO) {
             try {
@@ -81,21 +88,22 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
         if (pcm.isEmpty() || sound.generation != generation.get()) return
         val track = track()
         track.play()
-        val start = track.playbackHeadPosition
         var at = 0
         while (at < pcm.size) {
-            if (sound.generation != generation.get()) { track.pause(); track.flush(); return }
+            if (sound.generation != generation.get()) { empty(track); return }
             val n = track.write(pcm, at, min(STEP, pcm.size - at))
             if (n <= 0) { Log.e(TAG, "playback failed: $n"); return }
             at += n
+            written += n
         }
         if (waiting.value > 1) return
         // The last phrase: wait until it has really sounded, or the microphone hears its tail as a question.
         var left = 100
-        while (left-- > 0 && track.playbackHeadPosition - start < pcm.size && sound.generation == generation.get()) delay(20)
-        track.pause()
-        track.flush()
+        while (left-- > 0 && written - track.playbackHeadPosition > 0 && sound.generation == generation.get()) delay(20)
+        empty(track)
     }
+
+    private fun empty(track: AudioTrack) { track.pause(); track.flush(); written = 0 }
 
     fun say(text: String) = enqueue(Phrase(generation.get(), text))
 
@@ -111,7 +119,7 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
 
     suspend fun awaitSilence() { waiting.first { it == 0 } }
 
-    fun close() { stop(); texts.close(); sounds.close() }
+    fun close() { stop(); texts.close() }
 
     private companion object {
         const val TAG = "Speaker"
