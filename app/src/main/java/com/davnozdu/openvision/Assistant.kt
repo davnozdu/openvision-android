@@ -762,7 +762,7 @@ class Assistant(
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, save || detailed) }.also { closeCameraLater() }
+                        snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, save || detailed, LOOK_MS, quick = true) }.also { closeCameraLater() }
                         if (save) { withContext(Dispatchers.IO) { snap!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
@@ -898,6 +898,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val THINKING_MS = 4_000L
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L
+        /** A large picture that the AI has asked for: five seconds as measured, and some to spare. */
+        private const val LOOK_MS = 9_000L
         private const val ASIDE_MS = 25_000L
         /** The whole picture in the best quality comes slowly over Bluetooth, but nobody waits for it. */
         private const val FULL_MS = 75_000L
