@@ -36,6 +36,7 @@ class AssistantService : LifecycleService() {
     private var speaker: Speaker? = null
     private var route: AudioRoute? = null
     private var starting = false
+    private var listenAtOnce = false
     private var buttons: MediaSession? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -45,9 +46,11 @@ class AssistantService : LifecycleService() {
             TAP -> assistant?.tap()
             RECORD -> assistant?.record(!Assistant.state.value.recording)
             CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
+            MEETING -> assistant?.meeting(!Assistant.state.value.meeting)
+            REMIND -> assistant?.remind(intent.getStringExtra(TEXT).orEmpty())
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
-            else -> if (!starting) { starting = true; begin() }
+            else -> if (!starting) { starting = true; listenAtOnce = intent?.getBooleanExtra(LISTEN, false) == true; begin() }
         }
         return START_NOT_STICKY
     }
@@ -101,6 +104,7 @@ class AssistantService : LifecycleService() {
                     val name = headset ?: if (settings.glassesMic) "Телефон (очки не найдены)" else "Телефон"
                     Assistant.state.update { it.copy(microphone = name) }
                     brain.start()
+                    if (listenAtOnce) brain.tap()
                 } },
                 onLive = { main { brain.onLive(it) } },
                 onUtterance = { text, language -> main { brain.onUtterance(text, language) } },
@@ -119,7 +123,7 @@ class AssistantService : LifecycleService() {
         speaker?.close()
         listener?.stop()
         route?.close()
-        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, microphone = "") }
+        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "") }
         super.onDestroy()
     }
 
@@ -138,15 +142,21 @@ class AssistantService : LifecycleService() {
         private const val TRANSLATE = "translate"
         private const val RECORD = "record"
         private const val CAMERA = "camera"
+        private const val MEETING = "meeting"
+        private const val REMIND = "remind"
+        private const val TEXT = "text"
+        private const val LISTEN = "listen"
         private const val PICTURE = "picture"
 
         private fun intent(context: Context, action: String?) = Intent(context, AssistantService::class.java).setAction(action)
-        fun start(context: Context) = ContextCompat.startForegroundService(context, intent(context, null))
+        fun start(context: Context, listen: Boolean = false) { ContextCompat.startForegroundService(context, intent(context, null).putExtra(LISTEN, listen)) }
         fun stop(context: Context) { context.stopService(intent(context, null)) }
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
         fun record(context: Context) { context.startService(intent(context, RECORD)) }
         fun camera(context: Context) { context.startService(intent(context, CAMERA)) }
+        fun meeting(context: Context) { context.startService(intent(context, MEETING)) }
+        fun remind(context: Context, text: String) { context.startService(intent(context, REMIND).putExtra(TEXT, text)) }
         fun show(context: Context, picture: Uri) {
             context.startService(intent(context, PICTURE).setData(picture).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }

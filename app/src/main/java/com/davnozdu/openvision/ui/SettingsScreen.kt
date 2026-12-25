@@ -57,7 +57,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), VOICE("Голос помощника"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -75,6 +75,10 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.GLASSES -> Glasses(settings, glasses, actions)
                 Page.TALK -> Talk(settings)
                 Page.VOICE -> Voice(settings)
+                Page.SEARCH -> {
+                    Note("Для новостей, погоды, цен и отзывов нужен ключ Tavily. Его дают бесплатно на tavily.com, с месячным лимитом. Без ключа помощник находит только справочные факты.")
+                    Field("Ключ Tavily", settings.searchKey, secret = true) { settings.searchKey = it }
+                }
                 Page.ABOUT_ME -> {
                     Note("Что помощнику стоит знать: город, языки, аллергии, как к вам обращаться. Отправляется вместе с каждым вопросом.")
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
@@ -91,6 +95,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Title("ИИ")
     Card {
         Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
+        Divider()
+        Item(Icons.Search, "Поиск в интернете", if (settings.searchKey.isEmpty()) "Только справка" else "Tavily") { open(Page.SEARCH) }
         Divider()
         Item(Icons.Person, "О вас", if (settings.about.isBlank()) "" else "Заполнено") { open(Page.ABOUT_ME) }
     }
@@ -166,7 +172,7 @@ private fun Talk(settings: Settings) {
     Title("Команды голосом")
     Card {
         val commands = listOf("Стоп" to "прервать ответ", "Включи камеру" to "видеть при каждом вопросе", "Начни запись" to "видео в галерею",
-            "Останови запись" to "сохранить видео", "Включи переводчик" to "переводить собеседника", "Новый разговор" to "забыть сказанное")
+            "Останови запись" to "сохранить видео", "Включи переводчик" to "переводить собеседника", "Начни конспект" to "записывать встречу", "Закончи конспект" to "сводка в заметки", "Новый разговор" to "забыть сказанное")
         commands.forEachIndexed { i, c ->
             if (i > 0) Divider()
             Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.SpaceBetween) { Text(c.first); Text(c.second, color = Palette.Muted) }

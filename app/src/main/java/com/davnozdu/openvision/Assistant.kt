@@ -12,6 +12,7 @@ import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
+import com.davnozdu.openvision.tools.Tools
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,7 @@ data class Line(val fromUser: Boolean, val text: String)
 
 data class AssistantState(
     val stage: Stage = Stage.OFF, val live: String = "", val lines: List<Line> = emptyList(),
-    val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val recording: Boolean = false, val error: String = "",
+    val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val recording: Boolean = false, val meeting: Boolean = false, val error: String = "",
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -46,6 +47,8 @@ class Assistant(
     private val camera: CameraSource, private val speaker: Speaker, private val forgetHeard: () -> Unit,
     private val listenToAll: (Boolean) -> Unit,
 ) {
+    private val tools = Tools(context, settings)
+    private var meeting: Note? = null
     private val wake = WakePhrase(settings.wakePhrases)
     private val history = mutableListOf<JSONObject>()
     private var answer: Job? = null
@@ -68,6 +71,11 @@ class Assistant(
 
     fun onUtterance(text: String, language: String) {
         val called = wake.strip(text)
+        if (meeting != null && !busy()) {
+            // At a meeting everything is written down and nothing is answered.
+            if (VoiceCommand.of(called ?: text) == VoiceCommand.MEETING_OFF) meeting(false) else scope.launch { note(text) }
+            return
+        }
         when {
             // While answering, the microphone also hears the answer: only the wake phrase or «стоп» counts.
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
@@ -149,6 +157,8 @@ class Assistant(
             VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
             VoiceCommand.TRANSLATOR_ON -> { translator(true); return }
             VoiceCommand.TRANSLATOR_OFF -> { translator(false); return }
+            VoiceCommand.MEETING_ON -> { meeting(true); return }
+            VoiceCommand.MEETING_OFF -> { meeting(false); return }
             VoiceCommand.RECORD -> { record(true); return }
             VoiceCommand.RECORD_STOP -> { record(false); return }
             null -> Unit
@@ -196,6 +206,48 @@ class Assistant(
             if (own) line(true, "→ " + reply.content.trim()) else say(reply.content.trim())
         }
     }
+
+    fun meeting(on: Boolean) {
+        interrupt()
+        if (on) {
+            if (meeting != null) return
+            val at = System.currentTimeMillis()
+            meeting = Note(at, "Встреча", "")
+            state.update { it.copy(meeting = true) }
+            speak("Веду конспект.")
+            return
+        }
+        val said = meeting
+        if (said == null) { speak("Конспект не ведётся."); return }
+        meeting = null
+        state.update { it.copy(meeting = false) }
+        if (said.transcript.isEmpty()) { speak("Я ничего не услышал, конспекта нет."); return }
+        run {
+            if (noKey()) return@run
+            val order = "Ты составляешь конспект встречи по расшифровке. В ней есть ошибки распознавания и нет имён говорящих, ничего не додумывай. Без разметки. " +
+                "Первая строка: название встречи до шести слов. Вторая строка: суть одним предложением для произнесения вслух. Затем разделы «Главное», «Решения», «Дела» короткими строками; пустой раздел пропусти."
+            val reply = LlmClient(settings.url, settings.key, settings.model)
+                .reply(listOf(LlmClient.message("system", order), LlmClient.message("user", said.transcript)), null) {}.content.trim()
+            if (reply.isEmpty()) { say("Сводка не получилась, но расшифровка сохранена в заметках."); return@run }
+            val parts = reply.lines().filter { it.isNotBlank() }
+            Notes.save(context, said.copy(title = parts.first(), text = parts.drop(1).joinToString("\n")))
+            say("Конспект сохранён. " + parts.getOrElse(1) { "" })
+        }
+    }
+
+    /** Saved after every phrase, so that a crash loses nothing. */
+    private suspend fun note(text: String) {
+        val said = meeting ?: return
+        val more = said.copy(transcript = (said.transcript + "\n" + text).trim())
+        meeting = more
+        try { Notes.save(context, more) } catch (e: IOException) {
+            Log.w(TAG, "note not saved", e)
+            state.update { it.copy(error = "Конспект не сохраняется, проверьте свободное место") }
+        }
+    }
+
+    /** A reminder waits for the end of the current answer. */
+    fun remind(text: String) { scope.launch { answer?.join(); speak("Напоминаю: $text") } }
 
     private fun noKey(): Boolean {
         if (settings.key.isNotBlank() || settings.providerId == "custom") return false
@@ -253,7 +305,7 @@ class Assistant(
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + turn
-            val reply = llm.reply(messages, TOOLS.takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
+            val reply = llm.reply(messages, Tools.LIST.takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
             turn += reply.message()
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
@@ -261,7 +313,7 @@ class Assistant(
             var photo: Photo? = null
             for (call in calls) {
                 val result = try {
-                    if (call.name != "take_photo") "Нет такого инструмента" else {
+                    if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         photo = photo ?: camera.capture().also { closeCameraLater() }
                         if (call.arguments.optBoolean("save")) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
@@ -310,7 +362,7 @@ class Assistant(
         window = scope.launch { delay(settings.followUpSeconds * 1000L); listenOrWait() }
     }
 
-    private fun listenOrWait() = state.update { it.copy(stage = if (settings.wakeRequired && !it.translating) Stage.WAITING else Stage.LISTENING, live = "") }
+    private fun listenOrWait() = state.update { it.copy(stage = if (settings.wakeRequired && !it.translating && !it.meeting) Stage.WAITING else Stage.LISTENING, live = "") }
 
     private fun line(fromUser: Boolean, text: String) = state.update { it.copy(lines = (it.lines + Line(fromUser, text)).takeLast(100)) }
 
@@ -323,19 +375,17 @@ class Assistant(
 Вопрос распознан на слух, в нём бывают ошибки: догадывайся по смыслу.
 Когда для ответа нужно видеть то, на что смотрит пользователь («что это», «прочитай», «переведи вывеску»), сразу вызывай take_photo, не спрашивая. Если просят сфотографировать или снять на память, вызывай его с save=true и коротко подтверди.
 Видео ты сам не включаешь: для него пользователь говорит «начни запись» и «останови запись».
+О свежем и о том, в чём не уверен (погода, новости, цены, часы работы, отзывы), ищи через web_search и отвечай только по найденному.
+Просят напомнить, засечь время, записать или запомнить: вызывай инструмент, а не обещай на словах.
 Если на снимке чего-то не разобрать, так и скажи, не выдумывай.
 Сейчас $now.$about"""
     }
 
     companion object {
         private const val TAG = "Assistant"
-        private const val MAX_STEPS = 4
+        private const val MAX_STEPS = 6
         private const val MAX_HISTORY = 24
         private const val CAMERA_IDLE_MS = 20_000L
         val state = MutableStateFlow(AssistantState())
-
-        private val TOOLS = JSONArray("""[{"type":"function","function":{"name":"take_photo",
-            "description":"Сделать снимок камерой очков и увидеть то, на что смотрит пользователь.",
-            "parameters":{"type":"object","properties":{"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"}},"required":[]}}}]""")
     }
 }

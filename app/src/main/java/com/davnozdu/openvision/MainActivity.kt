@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -22,9 +23,14 @@ import com.davnozdu.openvision.ui.App
 import com.davnozdu.openvision.ui.AppTheme
 import com.davnozdu.openvision.ui.GlassesStatus
 import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
+import com.meta.wearable.dat.core.voiceinvocations.VoiceInvocationsStream
+import com.meta.wearable.dat.core.voiceinvocations.isVoiceInvocationsIntent
+import com.meta.wearable.dat.core.voiceinvocations.startVoiceInvocationsStream
+import com.meta.wearable.dat.core.voiceinvocations.types.actions.LaunchApp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -32,11 +38,15 @@ class MainActivity : ComponentActivity() {
     private var glasses by mutableStateOf("Нет разрешения Bluetooth")
     private var glassesReady by mutableStateOf(false)
     private var watching: Job? = null
+    private var invocations: VoiceInvocationsStream? = null
+    private var listenAtOnce = false
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         connectSdk()
-        if (allowed(Manifest.permission.RECORD_AUDIO)) AssistantService.start(this)
-        else Assistant.state.value = AssistantState(error = "Без доступа к микрофону помощник не услышит вас.")
+        if (allowed(Manifest.permission.RECORD_AUDIO)) AssistantService.start(this, listenAtOnce)
+        listenAtOnce = false
+        if (allowed(Manifest.permission.RECORD_AUDIO)) return@registerForActivityResult
+        Assistant.state.value = AssistantState(error = "Без доступа к микрофону помощник не услышит вас.")
     }
     /** «Подключить» needs only Bluetooth and must not switch the assistant on. */
     private val bluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { connectSdk(); if (watching != null) register() }
@@ -56,13 +66,37 @@ class MainActivity : ComponentActivity() {
                 AssistantService.stop(this)
                 startActivity(Intent(this, ViewfinderActivity::class.java))
             },
-            ::register, { glassesPermission.launch(Permission.CAMERA) })
+            ::register, { glassesPermission.launch(Permission.CAMERA) }, { AssistantService.meeting(this) })
+        if (savedInstanceState == null && isVoiceInvocationsIntent(intent)) called()
         setContent {
             AppTheme {
                 val state by Assistant.state.collectAsStateWithLifecycle()
                 App(state, GlassesStatus(glassesReady, glasses), actions)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isVoiceInvocationsIntent(intent)) called()
+    }
+
+    override fun onDestroy() { invocations?.close(); super.onDestroy() }
+
+    /** «Hey Meta, open …»: listen right away, without our own wake phrase. */
+    private fun called() {
+        if (Assistant.state.value.stage != Stage.OFF) { AssistantService.tap(this); return }
+        listenAtOnce = true
+        power()
+    }
+
+    /** Some glasses report the launch here and not by an intent; every report must be answered. */
+    private fun listenForInvocations() {
+        if (invocations != null) return
+        val stream = Wearables.startVoiceInvocationsStream(AutoDeviceSelector()).also { invocations = it }
+        lifecycleScope.launch { stream.errors.collect { Log.w("MainActivity", "Hey Meta launch: $it") } }
+        lifecycleScope.launch { stream.invocations.collect { if (it is LaunchApp) { it.responseHandle.sendSuccess(null); called() } } }
     }
 
     private fun allowed(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -79,6 +113,7 @@ class MainActivity : ComponentActivity() {
         watching = lifecycleScope.launch {
             Wearables.registrationState.collect {
                 glassesReady = it == RegistrationState.REGISTERED
+                if (glassesReady) listenForInvocations()
                 glasses = if (glassesReady) "Приложение подключено к очкам" else "Приложение не подключено к очкам"
             }
         }

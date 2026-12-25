@@ -42,13 +42,13 @@ import java.util.Date
 import java.util.Locale
 
 private val RU = Locale.forLanguageTag("ru")
-private fun time(at: Long) = SimpleDateFormat("d MMMM, HH:mm", RU).format(Date(at))
+fun moment(at: Long) = SimpleDateFormat("d MMMM, HH:mm", RU).format(Date(at))
 
 @Composable
 fun HistoryScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val all by History.conversations.collectAsStateWithLifecycle()
+    val all by History.items.collectAsStateWithLifecycle()
     var opened by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(Unit) { History.load(context) }
     val list = all ?: return
@@ -64,11 +64,11 @@ fun HistoryScreen() {
                 Surface(Modifier.fillMaxWidth().clickable { opened = c.startedAt }, RoundedCornerShape(18.dp), Palette.Card) {
                     Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
                         Text((c.lines.firstOrNull { it.fromUser } ?: c.lines.first()).text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(time(c.startedAt), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(moment(c.startedAt), color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-            item { TextButton({ scope.launch { History.clear(context) } }, Modifier.padding(vertical = 8.dp)) { Text("Удалить все разговоры", color = Palette.Record) } }
+            item { TextButton({ scope.launch { History.edit(context) { emptyList() } } }, Modifier.padding(vertical = 8.dp)) { Text("Удалить все разговоры", color = Palette.Record) } }
         }
     }
 }
@@ -77,7 +77,7 @@ fun HistoryScreen() {
 private fun Opened(c: Conversation, onBack: () -> Unit, onDelete: () -> Unit) = Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack) { Icon(Icons.Back, "Назад") }
-        Text(time(c.startedAt), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Text(moment(c.startedAt), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         IconButton(onDelete) { Icon(Icons.Delete, "Удалить разговор", tint = Palette.Muted) }
     }
     SelectionContainer {

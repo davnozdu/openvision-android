@@ -35,6 +35,9 @@ class TextTest {
         assertEquals(VoiceCommand.TRANSLATOR_OFF, VoiceCommand.of("Окей, очки, выключи переводчика"))
         assertEquals(VoiceCommand.RECORD, VoiceCommand.of("Начни запись."))
         assertEquals(VoiceCommand.RECORD_STOP, VoiceCommand.of("Стоп, запись!"))
+        assertEquals(VoiceCommand.MEETING_ON, VoiceCommand.of("Начни конспект встречи."))
+        assertEquals(VoiceCommand.MEETING_OFF, VoiceCommand.of("Стоп, конспект."))
+        assertNull(VoiceCommand.of("Не надо вести конспект"))
         assertNull(VoiceCommand.of("Какую камеру купить?"))
     }
 

@@ -26,8 +26,14 @@ class Settings(context: Context) {
         get() = prefs.getString("model_$providerId", null)?.ifBlank { null } ?: provider.model
         set(v) = prefs.edit().putString("model_$providerId", v.trim()).apply()
     var key: String
-        get() = prefs.getString("key_$providerId", null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
-        set(v) = prefs.edit().putString("key_$providerId", if (v.isBlank()) null else Secret.seal(v.trim())).apply()
+        get() = secret("key_$providerId")
+        set(v) = keep("key_$providerId", v)
+    var searchKey: String
+        get() = secret("search_key")
+        set(v) = keep("search_key", v)
+
+    private fun secret(name: String) = prefs.getString(name, null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
+    private fun keep(name: String, v: String) = prefs.edit().putString(name, if (v.isBlank()) null else Secret.seal(v.trim())).apply()
 
     var wakePhrases by text("wake", WakePhrase.DEFAULT)
     var wakeRequired by flag("wake_required", true)

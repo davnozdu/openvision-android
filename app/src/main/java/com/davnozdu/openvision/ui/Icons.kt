@@ -28,6 +28,9 @@ object Icons {
     val Next = icon("M9.5,6 L15.5,12 L9.5,18")
     val Check = icon("M5,12.5 L10,17.5 L19,7")
     val Delete = icon("M5,7 H19 M9.5,7 V4.5 H14.5 V7 M7,7 L8,19.5 H16 L17,7")
+    val Note = icon("M6,3.5 H15 L19,7.5 V20.5 H6 Z M9,11 H16 M9,14.5 H16 M9,7.5 H12")
+    val Search = icon("M4.5,10.5 A6,6 0 1 0 16.5,10.5 A6,6 0 1 0 4.5,10.5 M15,15 L20,20")
+    val Share = icon("M12,14.5 V4 M8,7.5 L12,3.5 L16,7.5 M6.5,11 H5 V20 H19 V11 H17.5")
     val Info = icon("M3.5,12 A8.5,8.5 0 1 0 20.5,12 A8.5,8.5 0 1 0 3.5,12 M12,11 V16 M12,7.8 V8")
 
     private fun icon(path: String) = ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

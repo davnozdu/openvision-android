@@ -23,11 +23,12 @@ import com.davnozdu.openvision.AssistantState
 class Actions(
     val power: () -> Unit, val tap: () -> Unit, val picture: () -> Unit, val record: () -> Unit, val translate: () -> Unit,
     val camera: () -> Unit, val viewfinder: () -> Unit, val register: () -> Unit, val cameraAccess: () -> Unit,
+    val meeting: () -> Unit,
 )
 
 data class GlassesStatus(val ready: Boolean, val text: String)
 
-private enum class Tab(val title: String, val icon: ImageVector) { VOICE("Голос", Icons.Voice), HISTORY("История", Icons.History), SETTINGS("Настройки", Icons.Settings) }
+private enum class Tab(val title: String, val icon: ImageVector) { VOICE("Голос", Icons.Voice), NOTES("Заметки", Icons.Note), HISTORY("История", Icons.History), SETTINGS("Настройки", Icons.Settings) }
 
 @Composable
 fun App(state: AssistantState, glasses: GlassesStatus, actions: Actions) {
@@ -43,6 +44,7 @@ fun App(state: AssistantState, glasses: GlassesStatus, actions: Actions) {
         Box(Modifier.fillMaxSize().padding(insets)) {
             when (tab) {
                 Tab.VOICE -> VoiceScreen(state, glasses, actions) { tab = Tab.SETTINGS; page = it }
+                Tab.NOTES -> NotesScreen(state, actions.meeting)
                 Tab.HISTORY -> HistoryScreen()
                 Tab.SETTINGS -> SettingsScreen(page, { page = it }, glasses, actions)
             }
