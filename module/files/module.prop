@@ -1,0 +1,6 @@
+id=ochki_camera
+name=Очки: камера для ChatGPT
+version=0.1
+versionCode=1
+author=davnozdu
+description=Вместо задней камеры телефона ChatGPT получает камеру очков Ray-Ban Meta. Действует только в ChatGPT, нужно приложение «Очки». ARM64, Zygisk.

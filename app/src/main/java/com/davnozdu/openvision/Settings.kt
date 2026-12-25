@@ -40,6 +40,8 @@ class Settings(context: Context) {
     /** Off: the microphone opens only at a tap. On: it is always open for the wake phrase, at the cost of both batteries. */
     var alwaysListen by flag("always_listen", false)
     var glassesMic by flag("glasses_mic", true)
+    /** Works only with the root module «Очки: камера для ChatGPT». */
+    var chatGptCamera by flag("chatgpt_camera", true)
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)
