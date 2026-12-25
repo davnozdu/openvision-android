@@ -60,6 +60,7 @@ class AssistantService : LifecycleService() {
         when (intent?.action) {
             STOP -> { Settings(this).stay = false; stopSelf() }
             TAP -> assistant?.tap()
+            CALL -> assistant?.call()
             RECORD -> assistant?.record(!Assistant.state.value.recording)
             CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
             MEETING -> assistant?.meeting(!Assistant.state.value.meeting)
@@ -67,7 +68,7 @@ class AssistantService : LifecycleService() {
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
             // Called while it is there already: a call is a tap.
-            else -> if (starting) { if (intent?.getBooleanExtra(LISTEN, false) == true) assistant?.let { if (Assistant.state.value.stage == Stage.WAITING) it.tap() } ?: run { listenAtOnce = true } } else { starting = true; listenAtOnce = intent?.getBooleanExtra(LISTEN, false) == true; begin() }
+            else -> if (starting) { if (intent?.getBooleanExtra(LISTEN, false) == true) assistant?.call() ?: run { listenAtOnce = true } } else { starting = true; listenAtOnce = intent?.getBooleanExtra(LISTEN, false) == true; begin() }
         }
         return START_NOT_STICKY
     }
@@ -122,7 +123,7 @@ class AssistantService : LifecycleService() {
             }
             brain.start()
             if (settings.alwaysListen) microphone(true)
-            if (listenAtOnce) brain.tap()
+            if (listenAtOnce) brain.call()
         }
     }
 
@@ -191,6 +192,7 @@ class AssistantService : LifecycleService() {
         private const val CHANNEL = "assistant"
         private const val STOP = "stop"
         private const val TAP = "tap"
+        private const val CALL = "call"
         private const val TRANSLATE = "translate"
         private const val RECORD = "record"
         private const val CAMERA = "camera"
@@ -217,6 +219,7 @@ class AssistantService : LifecycleService() {
         private fun word(context: Context, word: String) {
             try { File(context.filesDir, "call").writeText(word) } catch (e: IOException) { Log.w("AssistantService", "no word to the module", e) }
         }
+        fun call(context: Context) { context.startService(intent(context, CALL)) }
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
         fun record(context: Context) { context.startService(intent(context, RECORD)) }

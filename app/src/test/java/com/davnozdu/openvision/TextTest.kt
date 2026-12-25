@@ -39,6 +39,10 @@ class TextTest {
     @Test fun commands() {
         assertEquals(VoiceCommand.STOP, VoiceCommand.of("Да, стоп."))
         assertEquals(VoiceCommand.STOP, VoiceCommand.of("Стоп, хватит."))
+        assertEquals(VoiceCommand.STOP, VoiceCommand.of("Рая, стоп!"))
+        assertEquals(VoiceCommand.END, VoiceCommand.of("Всё, спасибо."))
+        assertEquals(VoiceCommand.END, VoiceCommand.of("До свидания"))
+        assertNull(VoiceCommand.of("Спасибо, а какая завтра погода?"))
         assertNull(VoiceCommand.of("Где находится стоп-кран?"))
         assertEquals(VoiceCommand.CAMERA_ON, VoiceCommand.of("Включи камеру!"))
         assertEquals(VoiceCommand.CAMERA_OFF, VoiceCommand.of("Выключи, пожалуйста, камеру"))

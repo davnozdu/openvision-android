@@ -71,7 +71,7 @@ class Assistant(
 
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
-        if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) interrupt()
+        if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) finish()
         // Someone is talking: the window must not close in the middle of a question.
         else if (state.value.stage == Stage.LISTENING && text.isNotEmpty()) keepListening()
     }
@@ -86,16 +86,21 @@ class Assistant(
         when {
             // While answering, the microphone also hears the answer: only the wake phrase or «стоп» counts.
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
-                else if (VoiceCommand.of(text) == VoiceCommand.STOP) interrupt()
+                else if (VoiceCommand.of(text) == VoiceCommand.STOP) finish()
             called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else handle(called)
             state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
             state.value.stage == Stage.LISTENING -> handle(text)
         }
     }
 
-    /** The button on the screen: listen right now, or be quiet. */
+    /** The button on the screen, or a touch of the glasses: listen right now, or enough. */
     fun tap() {
-        if (busy()) { interrupt(); return }
+        if (busy() || state.value.stage == Stage.LISTENING && !state.value.translating && !state.value.meeting) finish() else call()
+    }
+
+    /** Called by «Hey Meta»: whatever she is doing, she listens now. */
+    fun call() {
+        if (busy()) interrupt()
         if (state.value.microphone.isNotEmpty()) { speaker.chime(); keepListening(); return }
         // The tone comes once the microphone really hears, see [onMicrophone]; it closes again if it never does.
         asked = true
@@ -182,6 +187,15 @@ class Assistant(
         keepListening()
     }
 
+    /** The talk is over: silence, and the microphone closes. */
+    private fun finish() {
+        answer?.cancel(); window?.cancel()
+        asked = false
+        speaker.stop()
+        forgetHeard()
+        listenOrWait()
+    }
+
     /** «Позови Джемини»: the glasses' microphone must be free before the other one takes it. */
     private fun hand(callee: Callee) {
         interrupt()
@@ -202,7 +216,7 @@ class Assistant(
             null -> Unit
         }
         when (VoiceCommand.of(text)) {
-            VoiceCommand.STOP -> { interrupt(); return }
+            VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
             VoiceCommand.LOUDER -> { volume(true); return }
             VoiceCommand.QUIETER -> { volume(false); return }
             VoiceCommand.NEW_CHAT -> { history.clear(); startedAt = System.currentTimeMillis(); state.update { it.copy(lines = emptyList()) }; speak("Начинаем заново."); return }
