@@ -8,13 +8,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,12 +36,17 @@ import com.meta.wearable.dat.camera.types.VideoQuality
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** What the glasses see, on the whole screen: ChatGPT or Gemini Live look at it through their own screen sharing. */
 class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var status by mutableStateOf("Подключаю камеру очков…")
+    private var label by mutableStateOf("")
+    /** Smooth: 504×896 at up to 30 frames. Sharp: 720×1280 at up to 24, for small print. Bluetooth decides how many really come. */
+    private var smooth = true
+    private var surface: SurfaceHolder? = null
     private var camera: GlassesCamera? = null
     private var view: HevcView? = null
     private var job: Job? = null
@@ -47,38 +56,64 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
-            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(Color.Black).clickable(remember { MutableInteractionSource() }, null, onClick = ::tapped), contentAlignment = Alignment.Center) {
                 AndroidView({ context -> SurfaceView(context).also { it.holder.addCallback(this@ViewfinderActivity) } }, Modifier.aspectRatio(9f / 16f))
                 if (status.isNotEmpty()) Text(status, Modifier.padding(32.dp), Color.White, textAlign = TextAlign.Center)
+                if (label.isNotEmpty()) Text(label, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), Color.White)
             }
         }
     }
 
+    override fun surfaceCreated(holder: SurfaceHolder) { surface = holder; connect() }
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun surfaceCreated(holder: SurfaceHolder) {
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 15).also { camera = it }
+    private fun connect() {
+        val holder = surface ?: return
+        disconnect()
+        status = "Подключаю камеру очков…"
+        val glasses = GlassesCamera(lifecycleScope, if (smooth) VideoQuality.MEDIUM else VideoQuality.HIGH, if (smooth) 30 else 24).also { camera = it }
         val screen = HevcView(holder.surface).also { view = it }
         job = lifecycleScope.launch {
             try {
                 val stream = glasses.openVideo { stream ->
                     launch(Dispatchers.Default.limitedParallelism(1)) {
                         stream.videoStream.collect { frame ->
-                            if (!frame.isCompressed) return@collect
-                            screen.show(frame.bytes(), frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig)
+                            if (frame.isCompressed) screen.show(frame.bytes(), frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig)
                         }
                     }
                 }
                 status = ""
+                launch { measure(screen) }
                 stream.state.first { it == StreamState.STOPPED || it == StreamState.CLOSED }
-                status = "Очки остановили камеру. Откройте видоискатель заново."
-            } catch (e: CameraException) { status = e.message.orEmpty() }
+                status = "Очки остановили камеру. Коснитесь экрана, чтобы включить её снова."
+            } catch (e: CameraException) { status = e.message.orEmpty() + ". Коснитесь экрана, чтобы повторить." }
         }
+    }
+
+    /** The label tells the real speed for a while and goes away, not to get in the picture that the AI sees. */
+    private suspend fun measure(screen: HevcView) {
+        repeat(6) {
+            val before = screen.shown
+            delay(1000)
+            label = (if (smooth) "Плавно" else "Чётко") + " · ${screen.shown - before} к/с · касание переключает"
+        }
+        label = ""
+    }
+
+    /** A tap switches between smooth and sharp, or tries again after a failure. */
+    private fun tapped() {
+        if (camera == null || job == null) return
+        if (status.isEmpty()) smooth = !smooth else if (job?.isActive == true && status.startsWith("Подключаю")) return
+        connect()
+    }
+
+    private fun disconnect() {
+        job?.cancel(); camera?.close(); view?.close()
+        job = null; camera = null; view = null
+        label = ""
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
 
-    override fun surfaceDestroyed(holder: SurfaceHolder) {
-        job?.cancel(); camera?.close(); view?.close()
-        job = null; camera = null; view = null
-    }
+    override fun surfaceDestroyed(holder: SurfaceHolder) { surface = null; disconnect() }
 }
