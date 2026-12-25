@@ -28,6 +28,7 @@ import java.lang.reflect.Proxy
  * adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER */
 class GestureService : LifecycleService() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val headset by lazy { HeadsetCall(this) }
     private var started = false
     private var listening = false
     /** The release of a button goes where its press went. */
@@ -83,13 +84,14 @@ class GestureService : LifecycleService() {
         Log.i(TAG, "${KeyEvent.keyCodeToString(event.keyCode)}: ${callee.id}")
         if (callee == Callee.PLAYER) return false
         taken = event.keyCode
-        if (event.repeatCount == 0) callee.call(this)
+        if (event.repeatCount == 0) { if (callee == Callee.GEMINI) headset.start() else callee.call(this) }
         return true
     }
 
     override fun onDestroy() {
         if (started) audio.unregisterAudioDeviceCallback(devices)
         if (listening) listen(false)
+        headset.stop()
         super.onDestroy()
     }
 
