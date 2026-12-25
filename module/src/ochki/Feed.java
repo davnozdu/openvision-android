@@ -56,7 +56,7 @@ final class Feed {
     private int width = 720, height = 1280;
     private int drawn;
     private final float[] turn = new float[16];
-    private volatile Still still;
+    private volatile Easy easy;
 
     Feed() {
         thread.start();
@@ -103,7 +103,7 @@ final class Feed {
             t.egl = EGL14.eglCreateWindowSurface(display, config, surface, new int[] {EGL14.EGL_NONE}, 0);
             if (t.egl == null || t.egl == EGL14.EGL_NO_SURFACE) throw new IllegalStateException("surface refused: 0x" + Integer.toHexString(EGL14.eglGetError()));
             targets.put(surface, t);
-            if (still == null) still = new Still(Math.max(size.getWidth(), size.getHeight()));
+            if (easy == null) easy = new Easy(Math.max(size.getWidth(), size.getHeight()));
             if (!started) { started = true; new Thread(this::read, "ochki-read").start(); }
         });
     }
@@ -119,8 +119,8 @@ final class Feed {
 
     void close() {
         closed = true;
-        Still s0 = still;
-        if (s0 != null) s0.close();
+        Easy e0 = easy;
+        if (e0 != null) e0.close();
         new Thread(() -> { try { Socket s = connection.get(5, TimeUnit.SECONDS); if (s != null) s.close(); } catch (Exception ignored) { } }).start();
         run(() -> {
             if (display == null) return;
@@ -157,8 +157,10 @@ final class Feed {
         program = GLES20.glCreateProgram();
         shader(GLES20.GL_VERTEX_SHADER, "attribute vec2 p; uniform vec2 s; uniform mat4 m; varying vec2 t; void main() {"
             + " vec2 q = p * s; gl_Position = vec4(-q.y, q.x, 0.0, 1.0); t = (m * vec4(p * 0.5 + 0.5, 0.0, 1.0)).xy; }");
-        shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 t; uniform samplerExternalOES i;"
-            + " void main() { gl_FragColor = vec4(texture2D(i, t).rgb, 1.0); }");
+        shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 t; uniform samplerExternalOES i; uniform float b;"
+            + " void main() { if (b == 0.0) { gl_FragColor = vec4(texture2D(i, t).rgb, 1.0); return; } vec3 c = vec3(0.0);"
+            + " for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) c += texture2D(i, t + b * vec2(float(x), float(y) * 0.5625)).rgb;"
+            + " gl_FragColor = vec4(c / 25.0, 1.0); }");
         GLES20.glBindAttribLocation(program, 0, "p");
         GLES20.glLinkProgram(program);
         int[] id = new int[1];
@@ -168,7 +170,7 @@ final class Feed {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
         picture = new SurfaceTexture(texture);
-        picture.setOnFrameAvailableListener(p -> draw(true), gl);
+        picture.setOnFrameAvailableListener(p -> draw(), gl);
         decoded = new Surface(picture);
     }
 
@@ -184,11 +186,12 @@ final class Feed {
 
     private static final FloatBuffer CORNERS = ByteBuffer.allocateDirect(32).order(ByteOrder.nativeOrder()).asFloatBuffer().put(new float[] {-1, -1, 1, -1, -1, 1, 1, 1});
 
-    /** fresh: the decoder has given a new frame; otherwise the last one is drawn again. */
-    private void draw(boolean fresh) {
+    private void draw() {
         if (closed || display == null) return;
         EGL14.eglMakeCurrent(display, idle, idle, context);
-        if (fresh) { picture.updateTexImage(); picture.getTransformMatrix(turn); }
+        picture.updateTexImage();
+        picture.getTransformMatrix(turn);
+        boolean soft = easy != null && easy.wanted();
         for (Map.Entry<Surface, Target> e : targets.entrySet()) {
             Target t = e.getValue();
             if (!EGL14.eglMakeCurrent(display, t.egl, t.egl, context)) continue;
@@ -197,6 +200,7 @@ final class Feed {
             GLES20.glViewport(0, 0, t.size.getWidth(), t.size.getHeight());
             GLES20.glUseProgram(program);
             GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "s"), Math.max(1, have / wanted), Math.max(1, wanted / have));
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "b"), soft ? 0.007f : 0f);
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, turn, 0);
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
             CORNERS.position(0);
@@ -241,10 +245,7 @@ final class Feed {
                 while (true) {
                     int output = codec.dequeueOutputBuffer(info, wait);
                     if (output >= 0) {
-                        Still s = still;
-                        boolean held = s != null && s.holding();
-                        codec.releaseOutputBuffer(output, !held);
-                        if (held) gl.post(() -> draw(false));
+                        codec.releaseOutputBuffer(output, true);
                         wait = 0;
                     }
                     else if (output != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) break;

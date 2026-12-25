@@ -10,19 +10,19 @@ import java.util.regex.Pattern;
 
 /** Gets the full size of the picture back. In a call WebRTC makes the video smaller in its first moment, while it does not know
  * the speed of the network yet, and enlarges it only when the picture has been easy to compress for a while. Moving video never is,
- * a picture that stands still for some seconds is. What size is sent stands in the app's own log. */
-final class Still {
+ * unless it is blurred: so it is soft in the first seconds, until the full size is sent. That size stands in the app's own log. */
+final class Easy {
     private static final Pattern SIZE = Pattern.compile("HardwareVideoEncoder: initEncode .*width: (\\d+) height: (\\d+)");
-    private static final long BEFORE = 8_000, LONGEST = 9_000, BETWEEN = 25_000;
-    private static final int ATTEMPTS = 3;
+    private static final long LONGEST = 14_000, BETWEEN = 45_000;
+    private static final int ATTEMPTS = 2;
     private final int full;
     private volatile int sent;
     private volatile Process log;
     private volatile boolean closed;
-    private long next = SystemClock.elapsedRealtime() + BEFORE, until;
+    private long next, until;
     private int attempts;
 
-    Still(int full) {
+    Easy(int full) {
         this.full = full;
         Thread t = new Thread(this::watch, "ochki-size");
         t.setDaemon(true);
@@ -30,18 +30,18 @@ final class Still {
     }
 
     /** Asked for every frame, by one thread. */
-    boolean holding() {
+    boolean wanted() {
         long now = SystemClock.elapsedRealtime();
         boolean small = sent > 0 && sent < full;
         if (until > 0) {
             if (small && now < until) return true;
-            Log.i(Hook.TAG, "picture moves again, sent size " + sent + " of " + full);
+            Log.i(Hook.TAG, "picture sharp again, sent size " + sent + " of " + full);
             until = 0;
             next = now + BETWEEN;
         } else if (small && now >= next && attempts < ATTEMPTS) {
             attempts++;
             until = now + LONGEST;
-            Log.i(Hook.TAG, "sent size " + sent + " of " + full + ", picture held");
+            Log.i(Hook.TAG, "sent size " + sent + " of " + full + ", picture softened");
             return true;
         }
         return false;
