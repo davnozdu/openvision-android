@@ -232,12 +232,15 @@ class GlassesCamera(
     }
 
     override suspend fun capture(): Photo = lock.withLock {
+        val began = SystemClock.elapsedRealtime()
         val stream = ensureStreaming().stream
+        val streaming = SystemClock.elapsedRealtime() - began
         var data: PhotoData? = null
         var failure: String? = null
         withTimeoutOrNull(CAPTURE_MS) {
             stream.capturePhoto().fold(onSuccess = { data = it }, onFailure = { error, _ -> failure = error.description })
         }
+        Log.i(TAG, "photo out of the video: video after $streaming ms, photo after ${SystemClock.elapsedRealtime() - began} ms")
         when (val photo = data) {
             is PhotoData.HEIC -> Photo.of(ByteArray(photo.data.remaining()).also { photo.data.duplicate().get(it) }, "image/heic")
             is PhotoData.Bitmap -> Photo.of(ByteArrayOutputStream().also { photo.bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray(), "image/jpeg")
