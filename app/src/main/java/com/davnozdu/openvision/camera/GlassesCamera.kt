@@ -137,6 +137,44 @@ class GlassesCamera(
         return best ?: capture()
     }
 
+    /** The Wi-Fi link kept up while no video holds it: raising it takes three of the five seconds that the camera needs. */
+    private var link: WifiLink? = null
+    /** The next video starts over Bluetooth, whatever is allowed. */
+    private var quick = false
+
+    /** Before the camera is needed: the session and the Wi-Fi link, but no camera yet. Not for long, the link costs battery. */
+    suspend fun warm() = lock.withLock {
+        checkAccess()
+        val current = connect()
+        if (link == null) link = WifiLink.open(current)
+    }
+
+    /** The video is over, but may be wanted again in a moment. */
+    suspend fun rest() = lock.withLock {
+        val current = session ?: return@withLock
+        if (link == null && large) link = WifiLink.open(current)
+        dropCamera()
+    }
+
+    /** The first picture as soon as possible: over Wi-Fi if it is up, else over Bluetooth. true: [sharpen] is worth calling. */
+    suspend fun openQuickly(onStream: (Stream) -> Unit): Boolean = lock.withLock {
+        quick = link == null && wifi
+        try { ensureStreaming(onStream); quick } finally { quick = false; if (camera != null) { link?.close(); link = null } }
+    }
+
+    /** Raises Wi-Fi while the Bluetooth video runs, then starts the video anew over it; the picture stands still for a moment. */
+    suspend fun sharpen(onStream: (Stream) -> Unit) {
+        val current = lock.withLock { session } ?: return
+        val up = WifiLink.open(current) ?: return
+        try {
+            lock.withLock {
+                if (camera == null || session !== current) return
+                dropCamera()
+                ensureStreaming(onStream)
+            }
+        } finally { up.close() }
+    }
+
     /** A full photo in the middle of live video: the video stops for it and then starts anew. The Wi-Fi link is kept up in between. */
     suspend fun photoAmidVideo(onPhoto: suspend (Photo?) -> Unit, onStream: (Stream) -> Unit) = lock.withLock {
         val link = WifiLink.open(connect())
@@ -232,7 +270,7 @@ class GlassesCamera(
             val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
             fun set(name: String, value: Int) = format.javaClass.getDeclaredField(name).apply { isAccessible = true }.setInt(format, value)
             set("bitRate", bitrate)
-            if (!wifi || SystemClock.elapsedRealtime() < bluetoothUntil) return
+            if (!wifi || quick || SystemClock.elapsedRealtime() < bluetoothUntil) return
             val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
             val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
             val index = lifecycle.javaClass.getDeclaredField("targetIndex").apply { isAccessible = true }
@@ -324,6 +362,7 @@ class GlassesCamera(
     override fun close() {
         watch?.cancel(); watch = null
         inputs?.cancel(); inputs = null
+        link?.close(); link = null
         camera?.stop(); camera = null
         session?.stop(); session = null
     }

@@ -286,6 +286,8 @@ final class Feed {
                 zoom = 1 + (flags >> 8 & 3);
                 if ((flags & 2) != 0) { still(data); continue; }
                 if ((flags & 4) != 0) { gl.post(() -> stillWidth = 0); continue; }
+                // From Bluetooth to Wi-Fi the picture grows, and the decoder was made for the small one.
+                if (codec != null && settings && (w != width || h != height)) { codec.stop(); codec.release(); codec = null; }
                 if (codec == null) {
                     width = w; height = h;
                     MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h);

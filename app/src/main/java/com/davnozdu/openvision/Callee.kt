@@ -19,7 +19,10 @@ enum class Callee(val id: String, val title: String, private val open: Intent?) 
     fun call(context: Context) {
         try {
             when {
-                open != null -> context.startActivity(Intent(open).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                open != null -> {
+                    if (open.`package` in Settings(context).cameraApps) FeedService.warm(context)
+                    context.startActivity(Intent(open).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 this == OCHKI && Assistant.state.value.stage != Stage.OFF -> AssistantService.tap(context)
                 this == OCHKI -> AssistantService.start(context, listen = true)
             }
