@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.ImageDecoder
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.SystemClock
@@ -190,7 +189,7 @@ class FeedService : LifecycleService() {
                     if (photo == null) return@photoAmidVideo
                     withContext(Dispatchers.IO) {
                         // Turned upright by the decoder; the module understands JPEG alone.
-                        val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(photo.bytes))) { d, _, _ -> d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+                        val picture = photo.upright()
                         val jpeg = java.io.ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                         Log.i(TAG, "photo ${picture.width}x${picture.height}, ${jpeg.size} bytes, ${SystemClock.elapsedRealtime() - began} ms after the touch")
                         send(STILL, picture.width, picture.height, 0, jpeg)

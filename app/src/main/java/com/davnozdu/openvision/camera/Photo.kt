@@ -17,6 +17,9 @@ import kotlin.math.max
 
 /** A picture as it was taken; [forModel] is the small copy that is sent. */
 class Photo(private val source: ImageDecoder.Source, private val original: ByteArray?, private val mime: String) {
+    /** All of it, turned upright. */
+    fun upright(): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, _, _ -> decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE }
+
     fun forModel(detailed: Boolean): ByteArray {
         val side = if (detailed) DETAILED_SIDE else MAX_SIDE
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
