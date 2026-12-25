@@ -26,6 +26,7 @@ import androidx.lifecycle.lifecycleScope
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.GlassesCamera
 import com.davnozdu.openvision.camera.HevcView
+import com.davnozdu.openvision.camera.bytes
 import com.meta.wearable.dat.camera.types.StreamState
 import com.meta.wearable.dat.camera.types.VideoQuality
 import kotlinx.coroutines.Dispatchers
@@ -63,8 +64,7 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
                     launch(Dispatchers.Default.limitedParallelism(1)) {
                         stream.videoStream.collect { frame ->
                             if (!frame.isCompressed) return@collect
-                            val bytes = ByteArray(frame.buffer.remaining()).also { frame.buffer.duplicate().get(it) }
-                            screen.show(bytes, frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig)
+                            screen.show(frame.bytes(), frame.width, frame.height, frame.presentationTimeUs, frame.isCodecConfig)
                         }
                     }
                 }

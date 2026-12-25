@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -34,12 +36,14 @@ class AssistantService : LifecycleService() {
     private var speaker: Speaker? = null
     private var route: AudioRoute? = null
     private var starting = false
+    private var buttons: MediaSession? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             STOP -> stopSelf()
             TAP -> assistant?.tap()
+            RECORD -> assistant?.record(!Assistant.state.value.recording)
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
             else -> if (!starting) { starting = true; begin() }
@@ -79,8 +83,19 @@ class AssistantService : LifecycleService() {
             voice.speed = settings.speedPercent / 100f
             val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope) else PhoneCamera(this@AssistantService, this@AssistantService)
             val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { listener?.translate(it) }).also { assistant = it }
+            // A tap on the touchpad arrives as the headset's play/pause button.
+            buttons = MediaSession(this@AssistantService, "buttons").apply {
+                setCallback(object : MediaSession.Callback() {
+                    override fun onPlay() = brain.tap()
+                    override fun onPause() = brain.tap()
+                })
+                setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE)
+                    .setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+                isActive = true
+            }
             fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
             listener = Listener(models, audio.headset,
+                onSound = { pcm, n -> brain.onSound(pcm, n) },
                 onReady = { main {
                     val name = headset ?: if (settings.glassesMic) "Телефон (очки не найдены)" else "Телефон"
                     Assistant.state.update { it.copy(microphone = name) }
@@ -98,11 +113,12 @@ class AssistantService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        buttons?.release()
         assistant?.close()
         speaker?.close()
         listener?.stop()
         route?.close()
-        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, microphone = "") }
+        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, microphone = "") }
         super.onDestroy()
     }
 
@@ -119,6 +135,7 @@ class AssistantService : LifecycleService() {
         private const val STOP = "stop"
         private const val TAP = "tap"
         private const val TRANSLATE = "translate"
+        private const val RECORD = "record"
         private const val PICTURE = "picture"
 
         private fun intent(context: Context, action: String?) = Intent(context, AssistantService::class.java).setAction(action)
@@ -126,6 +143,7 @@ class AssistantService : LifecycleService() {
         fun stop(context: Context) { context.stopService(intent(context, null)) }
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
+        fun record(context: Context) { context.startService(intent(context, RECORD)) }
         fun show(context: Context, picture: Uri) {
             context.startService(intent(context, PICTURE).setData(picture).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }

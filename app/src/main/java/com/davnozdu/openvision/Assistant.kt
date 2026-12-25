@@ -5,6 +5,7 @@ import android.util.Log
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.CameraSource
 import com.davnozdu.openvision.camera.Photo
+import com.davnozdu.openvision.camera.VideoRecorder
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -35,7 +37,7 @@ data class Line(val fromUser: Boolean, val text: String)
 
 data class AssistantState(
     val stage: Stage = Stage.OFF, val live: String = "", val lines: List<Line> = emptyList(),
-    val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val error: String = "",
+    val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val recording: Boolean = false, val error: String = "",
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -50,6 +52,7 @@ class Assistant(
     private var window: Job? = null
     private var cameraIdle: Job? = null
     private var picture: Photo? = null
+    @Volatile private var recorder: VideoRecorder? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
 
@@ -83,7 +86,45 @@ class Assistant(
         speak("Вижу картинку. Что вы хотите о ней узнать?")
     }
 
-    fun close() { answer?.cancel(); window?.cancel(); cameraIdle?.cancel(); camera.close() }
+    fun close() {
+        answer?.cancel(); window?.cancel(); cameraIdle?.cancel()
+        camera.stopRecording()
+        recorder?.finish()
+        camera.close()
+    }
+
+    /** Called from the microphone's thread. */
+    fun onSound(pcm: ShortArray, n: Int) { recorder?.sound(pcm, n) }
+
+    fun record(on: Boolean) {
+        interrupt()
+        run {
+            if (!on) { say(stopRecording()); return@run }
+            if (recorder != null) { say("Запись уже идёт."); return@run }
+            cameraIdle?.cancel()
+            val fresh = VideoRecorder(context)
+            recorder = fresh
+            try {
+                camera.record(fresh) { scope.launch { if (recorder === fresh) speak(stopRecording()) } }
+                state.update { it.copy(recording = true) }
+                say("Записываю.")
+            } catch (e: Exception) {
+                recorder = null
+                camera.stopRecording()
+                fresh.finish()
+                throw e
+            }
+        }
+    }
+
+    private suspend fun stopRecording(): String {
+        val current = recorder ?: return "Запись не идёт."
+        recorder = null
+        camera.stopRecording()
+        state.update { it.copy(recording = false, cameraOn = false) }
+        val files = withContext(NonCancellable + Dispatchers.IO) { current.finish() }
+        return current.failure ?: if (files > 0) "Видео сохранено в галерею." else "Видео не записалось, очки не прислали картинку."
+    }
 
     private fun busy() = state.value.stage == Stage.THINKING || state.value.stage == Stage.SPEAKING
 
@@ -102,6 +143,8 @@ class Assistant(
             VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
             VoiceCommand.TRANSLATOR_ON -> { translator(true); return }
             VoiceCommand.TRANSLATOR_OFF -> { translator(false); return }
+            VoiceCommand.RECORD -> { record(true); return }
+            VoiceCommand.RECORD_STOP -> { record(false); return }
             null -> Unit
         }
         line(true, text)
@@ -119,7 +162,7 @@ class Assistant(
     }
 
     private fun cameraMode(on: Boolean) = run {
-        if (on) { cameraIdle?.cancel(); camera.open() } else camera.close()
+        if (on) { cameraIdle?.cancel(); camera.open() } else if (recorder == null) camera.close()
         state.update { it.copy(cameraOn = on) }
         say(if (on) "Камера включена. Спрашивайте, я вижу то же, что и вы." else "Камера выключена.")
     }
@@ -242,8 +285,8 @@ class Assistant(
 
     private fun closeCameraLater() {
         cameraIdle?.cancel()
-        if (state.value.cameraOn) return
-        cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn) camera.close() }
+        if (state.value.cameraOn || recorder != null) return
+        cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
     }
 
     private fun keepListening() {
@@ -264,6 +307,7 @@ class Assistant(
 Ответ читает синтезатор речи: никакой разметки, списков, смайликов и ссылок. Числа, даты, время и единицы пиши словами в нужном падеже. Иностранные названия пиши русскими буквами, как они произносятся.
 Вопрос распознан на слух, в нём бывают ошибки: догадывайся по смыслу.
 Когда для ответа нужно видеть то, на что смотрит пользователь («что это», «прочитай», «переведи вывеску»), сразу вызывай take_photo, не спрашивая. Если просят сфотографировать или снять на память, вызывай его с save=true и коротко подтверди.
+Видео ты сам не включаешь: для него пользователь говорит «начни запись» и «останови запись».
 Если на снимке чего-то не разобрать, так и скажи, не выдумывай.
 Сейчас $now.$about"""
     }

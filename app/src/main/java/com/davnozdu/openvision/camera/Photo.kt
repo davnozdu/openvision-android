@@ -58,4 +58,8 @@ interface CameraSource {
     suspend fun capture(): Photo
     suspend fun open()
     fun close()
+
+    /** Live video into [recorder] until [stopRecording]; [onEnd] is called if the camera ends it by itself. */
+    suspend fun record(recorder: VideoRecorder, onEnd: () -> Unit) { throw CameraException("Видео снимается только камерой очков") }
+    fun stopRecording() = Unit
 }

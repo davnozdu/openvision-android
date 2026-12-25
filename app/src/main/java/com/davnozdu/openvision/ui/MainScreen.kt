@@ -32,7 +32,7 @@ import com.davnozdu.openvision.Line
 import com.davnozdu.openvision.Stage
 
 @Composable
-fun MainScreen(state: AssistantState, onPower: () -> Unit, onTap: () -> Unit, onSettings: () -> Unit, onPicture: () -> Unit, onTranslate: () -> Unit, onViewfinder: () -> Unit) {
+fun MainScreen(state: AssistantState, onPower: () -> Unit, onTap: () -> Unit, onSettings: () -> Unit, onPicture: () -> Unit, onTranslate: () -> Unit, onRecord: () -> Unit, onViewfinder: () -> Unit) {
     val on = state.stage != Stage.OFF
     Surface(Modifier.fillMaxSize()) {
         Column(Modifier.safeDrawingPadding().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -43,8 +43,9 @@ fun MainScreen(state: AssistantState, onPower: () -> Unit, onTap: () -> Unit, on
             StatusCard(state, on, onTap)
             Conversation(state.lines, Modifier.weight(1f))
             if (on) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onPicture, Modifier.weight(1f)) { Text("Показать фото") }
-                OutlinedButton(onTranslate, Modifier.weight(1f)) { Text(if (state.translating) "Стоп перевод" else "Переводчик") }
+                OutlinedButton(onPicture, Modifier.weight(1f)) { Text("Картинка") }
+                OutlinedButton(onRecord, Modifier.weight(1f)) { Text(if (state.recording) "Стоп видео" else "Видео") }
+                OutlinedButton(onTranslate, Modifier.weight(1f)) { Text(if (state.translating) "Стоп" else "Перевод") }
             }
             else OutlinedButton(onViewfinder, Modifier.fillMaxWidth()) { Text("Видоискатель для ChatGPT и Gemini") }
             Button(onPower, Modifier.fillMaxWidth().padding(bottom = 12.dp)) { Text(if (on) "Выключить помощника" else "Включить помощника") }
@@ -70,7 +71,7 @@ private fun StatusCard(state: AssistantState, on: Boolean, onTap: () -> Unit) {
             else -> ""
         }
         if (hint.isNotEmpty()) Text(hint, color = content)
-        if (state.microphone.isNotEmpty()) Text("Микрофон: ${state.microphone}" + if (state.cameraOn) " · камера включена" else "",
+        if (state.microphone.isNotEmpty()) Text("Микрофон: ${state.microphone}" + (if (state.cameraOn) " · камера включена" else "") + (if (state.recording) " · идёт запись" else "",
             color = content, style = MaterialTheme.typography.bodySmall)
         if (state.error.isNotEmpty()) Text(state.error, color = if (active) content else colors.error)
     }
@@ -82,7 +83,7 @@ private fun Conversation(lines: List<Line>, modifier: Modifier) {
     LaunchedEffect(lines.size, lines.lastOrNull()?.text?.length) { if (lines.isNotEmpty()) list.scrollToItem(lines.lastIndex, Int.MAX_VALUE) }
     if (lines.isEmpty()) {
         Column(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp, Alignment.CenterVertically)) {
-            for (example in listOf("«Окей, очки, что передо мной?»", "«Переведи эту вывеску»", "«Сфотографируй на память»", "«Включи камеру»", "«Включи переводчик»", "«Новый разговор»"))
+            for (example in listOf("«Окей, очки, что передо мной?»", "«Переведи эту вывеску»", "«Сфотографируй на память»", "«Начни запись»", "«Включи камеру»", "«Включи переводчик»", "«Новый разговор»"))
                 Text(example, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return

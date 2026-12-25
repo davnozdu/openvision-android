@@ -2,7 +2,7 @@ package com.davnozdu.openvision.text
 
 /** The few commands that must work without the network and without a guess by the model. */
 enum class VoiceCommand {
-    STOP, CAMERA_ON, CAMERA_OFF, TRANSLATOR_ON, TRANSLATOR_OFF, NEW_CHAT;
+    STOP, CAMERA_ON, CAMERA_OFF, TRANSLATOR_ON, TRANSLATOR_OFF, RECORD, RECORD_STOP, NEW_CHAT;
 
     companion object {
         private val stop = setOf("стоп", "хватит", "замолчи", "тихо", "отмена", "помолчи")
@@ -18,6 +18,8 @@ enum class VoiceCommand {
                 Regex("^(выключи|закрой|отключи|останови) (камеру|видео|режим камеры)$").matches(text) -> CAMERA_OFF
                 Regex("^(включи|запусти) (переводчик|переводчика|режим переводчика)$").matches(text) -> TRANSLATOR_ON
                 Regex("^(выключи|останови|отключи) (переводчик|переводчика|режим переводчика)$").matches(text) -> TRANSLATOR_OFF
+                Regex("^(начни|включи|запусти) (запись|запись видео|видеозапись)$|^(запиши|записывай|снимай|сними) видео$").matches(text) -> RECORD
+                Regex("^(останови|выключи|закончи|заверши|стоп|прекрати) (запись|запись видео|видеозапись|съемку)$").matches(text) -> RECORD_STOP
                 Regex("^(новый разговор|начни новый разговор|начни сначала|забудь разговор)$").matches(text) -> NEW_CHAT
                 else -> null
             }

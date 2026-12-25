@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 if (inSettings) SettingsScreen(glasses, glassesReady, onBack = { inSettings = false }, onRegister = ::register,
                     onCameraAccess = { glassesPermission.launch(Permission.CAMERA) })
                 else MainScreen(state, onPower = ::power, onTap = { AssistantService.tap(this) }, onSettings = { inSettings = true },
+                    onRecord = { AssistantService.record(this) },
                     onTranslate = { AssistantService.translate(this) },
                     onPicture = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                     onViewfinder = {

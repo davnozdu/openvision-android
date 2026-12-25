@@ -13,6 +13,7 @@ import kotlin.concurrent.thread
 class Listener(
     private val models: SpeechModels,
     private val headset: AudioDeviceInfo?,
+    private val onSound: (pcm: ShortArray, n: Int) -> Unit,
     private val onReady: () -> Unit,
     private val onLive: (String) -> Unit,
     private val onUtterance: (text: String, language: String) -> Unit,
@@ -68,6 +69,7 @@ class Listener(
         while (running) {
             val n = mic.read(chunk, 0, chunk.size)
             if (n <= 0) error("Микрофон отключился ($n)")
+            onSound(chunk, n)
             // A session keeps state for as long as it lives; start afresh now and then while nobody speaks.
             if (resetAsked || (sinceReset > MAX_SESSION && assembler.live.isEmpty())) {
                 resetAsked = false; sinceReset = 0
