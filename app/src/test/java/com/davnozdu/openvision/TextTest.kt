@@ -23,6 +23,8 @@ class TextTest {
         assertNull(wake.strip("Где мои очки?"))
         assertNull(wake.strip("Окей, хорошо, пойдём"))
         assertEquals("Что это?", wake.strip("Окей, Рая, что это?"))
+        assertEquals("Переведи вывеску.", wake.strip("Рая, переведи вывеску."))
+        assertNull(wake.strip("Мы купили это в раю"))
         assertNull(wake.strip("Я сказал ему окей, очки остались дома"))
     }
 

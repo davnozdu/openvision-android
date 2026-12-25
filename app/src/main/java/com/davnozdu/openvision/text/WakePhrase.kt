@@ -43,7 +43,8 @@ class WakePhrase(phrases: String) {
     }
 
     companion object {
-        const val DEFAULT = "окей рая, привет рая, слушай рая, эй рая, окей очки, привет очки, слушай очки, эй очки"
+        /** The name alone too: the recogniser loses a short «эй» before it. */
+        const val DEFAULT = "окей рая, привет рая, слушай рая, эй рая, рая, окей очки, привет очки, слушай очки, эй очки"
         /** Words allowed before the phrase («Ну, окей, очки…»). */
         private const val MAX_LEAD = 1
         private val WORD = Regex("[\\p{L}\\p{N}']+")
