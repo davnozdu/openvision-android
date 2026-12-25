@@ -57,6 +57,7 @@ class GestureService : LifecycleService() {
     private fun look() {
         val near = SoundService.glasses(audio)
         if (near != listening) listening = listen(near) && near
+        if (near) headset.ready()
     }
 
     private fun listen(on: Boolean): Boolean = try {
