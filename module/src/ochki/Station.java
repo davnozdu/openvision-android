@@ -17,7 +17,9 @@ final class Station {
     private static final String DEVICE = "com.meta.connectivity.internal.device.shared.WearableDevice";
     private static final String KIND = "STATION_AP";
     /** The app itself gives up after 35 s. */
-    private static final long WAIT_MS = 45_000, HOLD_MS = 5_000;
+    private static final long WAIT_MS = 45_000, HOLD_MS = 600_000;
+
+    private static volatile boolean lost;
 
     static void install() {
         Thread t = new Thread(() -> {
@@ -52,6 +54,7 @@ final class Station {
         }
         if (order == null) { Log.i(TAG, "no such order"); return; }
         long began = SystemClock.elapsedRealtime();
+        lost = false;
         CountDownLatch told = new CountDownLatch(1);
         Class<?> listener = order.getParameterTypes()[1];
         Object ear = Proxy.newProxyInstance(loader, new Class<?>[]{listener}, (self, method, args) -> {
@@ -62,6 +65,7 @@ final class Station {
             }
             boolean failed = args.length > 0 && args[args.length - 1] instanceof Throwable;
             Log.i(TAG, (failed ? "refused or lost" : "connected") + " after " + (SystemClock.elapsedRealtime() - began) + " ms", failed ? (Throwable) args[args.length - 1] : null);
+            if (failed) lost = true;
             told.countDown();
             return null;
         });
@@ -69,7 +73,9 @@ final class Station {
         Object lease = order.invoke(device, kind, ear, TAG);
         Log.i(TAG, "asked");
         try {
-            if (told.await(WAIT_MS, TimeUnit.MILLISECONDS)) SystemClock.sleep(HOLD_MS); else Log.i(TAG, "no answer");
+            if (!told.await(WAIT_MS, TimeUnit.MILLISECONDS)) Log.i(TAG, "no answer");
+            // Held until the property is taken back, so that a photo can come over it.
+            else while (Log.isLoggable(TAG, Log.VERBOSE) && !lost && SystemClock.elapsedRealtime() - began < HOLD_MS) SystemClock.sleep(500);
         } finally { release(order.getReturnType(), lease); }
     }
 
