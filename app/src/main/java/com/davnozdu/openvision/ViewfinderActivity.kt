@@ -78,6 +78,15 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
     private fun connect() {
         val holder = surface ?: return
         disconnect()
+        if (intent.getBooleanExtra("photo", false)) { // for measuring from the computer
+            val glasses = GlassesCamera(lifecycleScope).also { camera = it }
+            status = "Снимаю…"
+            job = lifecycleScope.launch {
+                status = try { glasses.captureBest().save(this@ViewfinderActivity); "Снимок в галерее" } catch (e: CameraException) { e.message.orEmpty() }
+                glasses.close()
+            }
+            return
+        }
         status = "Подключаю камеру очков…"
         val glasses = GlassesCamera(lifecycleScope, if (smooth) VideoQuality.MEDIUM else VideoQuality.HIGH, 30).also { camera = it }
         val screen = HevcView(holder.surface).also { view = it }

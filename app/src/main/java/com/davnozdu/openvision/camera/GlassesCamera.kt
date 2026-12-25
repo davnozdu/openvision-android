@@ -126,11 +126,13 @@ class GlassesCamera(
         checkAccess()
         val current = connect()
         dropCamera()
+        val began = System.nanoTime()
+        val link = WifiLink.open(current)
+        val fast = link != null
         var added: Camera? = null
         current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true))
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> Log.w(TAG, "full photo: ${error.description}") })
-        camera = added ?: return null
-        val began = System.nanoTime()
+        camera = added ?: run { link?.close(); return null }
         try {
             val photo = added!!.photo
             return coroutineScope {
@@ -140,19 +142,20 @@ class GlassesCamera(
                     val ready = async { photo.state.first { it == PhotoState.STARTED } }
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
                     if (!started) { ready.cancel(); null } else {
-                        photo.capturePhoto(PhotoResolution.FULL, PhotoQuality.HIGH)
+                        // Over Bluetooth the best quality takes a minute, this one 10 to 15 seconds.
+                        photo.capturePhoto(PhotoResolution.FULL, if (fast) PhotoQuality.HIGH else PhotoQuality.LOW)
                         select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
                 }
                 if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
                 failed.cancel(); taken.cancel()
                 data?.let {
-                    Log.i(TAG, "full photo: ${it.imageData.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms")
+                    Log.i(TAG, "full photo: ${it.imageData.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms, ${if (fast) "Wi-Fi" else "Bluetooth"}")
                     val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
                     Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
                 }
             }
-        } finally { dropCamera() }
+        } finally { dropCamera(); link?.close() }
     }
 
     override suspend fun capture(): Photo = lock.withLock {
