@@ -223,6 +223,12 @@ class TextTest {
         for (t in listOf("Прочитай новые смс", "Что там написано в сообщении", "Прочитай мои заметки", "Переведи слово кошка", "Прочитай напоминания", "Сделай фото")) assertEquals(t, false, LocalCommand.look(t))
     }
 
+    @Test fun adviceAboutAMenuNeedsAPicture() {
+        for (t in listOf("Сделай фотографию и разбери, что мне заказать", "Сделай фото меню и посоветуй, что взять", "Посмотри меню и порекомендуй что-нибудь", "Сфотографируй меню и посоветуй блюдо",
+            "Посмотри меню, что ты порекомендуешь", "Сделай фото и разбери меню")) assertEquals(t, true, LocalCommand.look(t))
+        for (t in listOf("Посоветуй фильм", "Что мне заказать на ужин", "Сделай фото меню")) assertEquals(t, false, LocalCommand.look(t))
+    }
+
     @Test fun aPhotoIsKnownEvenWhenMisheard() {
         assertEquals(LocalCommand.Photo(), LocalCommand.of("Сделай ходу."))
         for (t in listOf("Сделай ход", "Ходу", "Сделай ходу конём")) assertNull(t, LocalCommand.of(t))
