@@ -208,7 +208,12 @@ class GlassesCamera(
         session?.let { if (it.state.value == DeviceSessionState.STARTED) return it }
         close()
         var created: DeviceSession? = null
-        Wearables.createSession(AutoDeviceSelector()).fold(onSuccess = { created = it }, onFailure = { error, _ -> lastError = error.description })
+        // The previous session ends a moment after it was told to; until then the glasses take no new one.
+        for (attempt in 1..SESSION_ATTEMPTS) {
+            Wearables.createSession(AutoDeviceSelector()).fold(onSuccess = { created = it }, onFailure = { error, _ -> lastError = error.description })
+            if (created != null || lastError?.contains("already exists") != true) break
+            delay(1000)
+        }
         val current = created ?: throw CameraException("Очки не подключены" + reason(lastError))
         session = current
         watch = scope.launch { current.errors.collect { lastError = it.description } }
@@ -252,10 +257,11 @@ class GlassesCamera(
     }
 
     companion object {
-        /** Limit for the live video, bit/s. */
-        @Volatile var bitrate = 1_500_000
+        /** Limit for the live video, bit/s. Measured: 1100 keeps 30 frames, at 1300 Bluetooth falls behind after some seconds. */
+        @Volatile var bitrate = 1_100_000
         private const val TAG = "GlassesCamera"
         private const val ACCESS_ATTEMPTS = 3
+        private const val SESSION_ATTEMPTS = 10
         private const val CONNECT_MS = 15_000L
         private const val FULL_PHOTO_MS = 25_000L
         private const val CAPTURE_MS = 12_000L

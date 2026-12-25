@@ -33,6 +33,7 @@ import com.davnozdu.openvision.camera.HevcView
 import com.davnozdu.openvision.camera.bytes
 import com.meta.wearable.dat.camera.types.StreamState
 import com.meta.wearable.dat.camera.types.VideoQuality
+import com.meta.wearable.dat.core.Wearables
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -54,6 +55,7 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        Wearables.initialize(applicationContext) // Android may bring this screen back alone, without the main one.
         // For measuring from the computer.
         smooth = !intent.getBooleanExtra("sharp", false)
         intent.getIntExtra("kbit", 0).let { if (it in 250..8000) GlassesCamera.bitrate = it * 1000 }
