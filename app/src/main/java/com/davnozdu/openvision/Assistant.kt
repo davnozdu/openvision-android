@@ -95,7 +95,7 @@ class Assistant(
     /** Only the key word itself was said, the rest is still to come: until when it is waited for. */
     private var pending: Keyword? = null
     private var pendingUntil = 0L
-    /** It began with the word «вопрос»: everything goes to the AI, and she listens on after each answer, until «стоп», a tap or silence. */
+    /** It began with the word «вопрос»: everything goes to the AI, and she listens on after each answer, until «конец связи», «стоп», a tap or [DIALOG_SECONDS] of silence. */
     private var dialog = false
     /** The photo that is on its way from the glasses. */
     private var shooting: Job? = null
@@ -119,6 +119,7 @@ class Assistant(
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
         if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) finish()
+        else if (busy() && dialog && Keyword.over(text)) hangUp()
         else if (busy() && bargesIn(text)) {
             Log.i(TAG, "broken in upon")
             answer?.cancel()
@@ -142,6 +143,7 @@ class Assistant(
             // While answering, the microphone also hears the answer: only the wake phrase or «стоп» counts.
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
                 else if (VoiceCommand.of(text) == VoiceCommand.STOP) finish()
+                else if (dialog && Keyword.over(text)) hangUp()
                 else if (bargesIn(text)) { interrupt(); handle(BargeIn.words(text, answered())) }
             called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else hear(called)
             state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
@@ -342,12 +344,20 @@ class Assistant(
 
     private fun handle(said: String) {
         doubt = null
+        if (Keyword.over(said) || dialog && VoiceCommand.of(said).let { it == VoiceCommand.STOP || it == VoiceCommand.END }) { hangUp(); return }
         val found = Keyword.of(said)
+        if (found?.word == Keyword.QUESTION && !dialog) {
+            dialog = true
+            pending = null
+            fulfilled = false
+            if (found.rest.isEmpty()) { run { say(DIALOG_ON) }; return }
+            // Said while the AI is already thinking about the question.
+            speaker.say(DIALOG_ON)
+        }
         if (found != null && found.rest.isEmpty() && found.word != Keyword.LOOK) {
             // Only the word itself: what it is about comes next.
             pending = found.word
             pendingUntil = SystemClock.elapsedRealtime() + PENDING_MS
-            dialog = false
             speaker.chime()
             keepListening()
             return
@@ -356,7 +366,6 @@ class Assistant(
         pending = null
         if (found == null && key != null && VoiceCommand.of(said).let { it == VoiceCommand.STOP || it == VoiceCommand.END }) { finish(); return }
         ordered = key == Keyword.ORDER
-        if (key != null) dialog = key == Keyword.QUESTION
         val text = found?.rest ?: said
         fulfilled = false
         when (AssistantName.of(text)) {
@@ -366,11 +375,8 @@ class Assistant(
         }
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
         if (key == Keyword.NOTE) { perform(text, Understood(local = LocalCommand.TakeNote(text))); return }
-        if (dialog) {
-            val word = VoiceCommand.of(text)
-            perform(text, if (word == VoiceCommand.STOP || word == VoiceCommand.END) Understood(word) else Understood())
-            return
-        }
+        // In a dialog only what is called a command is one.
+        if (dialog && !ordered) { perform(text, Understood()); return }
         // About a picture: only the AI can see.
         if (LocalCommand.last(text) || LocalCommand.look(text)) { perform(text, Understood()); return }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
@@ -393,6 +399,15 @@ class Assistant(
             Log.i(TAG, "small model: ${understood.voice ?: understood.local?.let { it::class.simpleName } ?: "for the AI"}, ${SystemClock.elapsedRealtime() - at} ms")
             perform(text, understood)
         }
+    }
+
+    /** The dialog is over, and a tone says so. */
+    private fun hangUp() {
+        speaker.stop()
+        dialog = false
+        pending = null
+        fulfilled = true
+        run { done("Диалог закончен.") }
     }
 
     /** «Взгляни, …»: a picture is taken whatever the question is. */
@@ -772,7 +787,7 @@ class Assistant(
             forgetHeard()
             // Whoever has got an answer turns to other people, and what they say is not for her: she waits only for an answer to her own question.
             val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.trimEnd().endsWith("?") } == true
-            val over = fulfilled || !dialog && !asks && (ordered || !awaited && !settings.talkOn)
+            val over = !dialog && (fulfilled || !asks && (ordered || !awaited && !settings.talkOn))
             awaited = false
             asking = put
             Log.i(TAG, if (asking || !over) "listening on" else "the talk is over")
@@ -883,11 +898,11 @@ class Assistant(
         cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
     }
 
-    private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else settings.followUpSeconds) {
+    private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else if (dialog) DIALOG_SECONDS else settings.followUpSeconds) {
         microphone(true)
         state.update { it.copy(stage = Stage.LISTENING) }
         window?.cancel()
-        window = scope.launch { delay(seconds * 1000L); dialog = false; listenOrWait() }
+        window = scope.launch { delay(seconds * 1000L); if (dialog) hangUp() else listenOrWait() }
     }
 
     private fun listenOrWait() {
@@ -974,6 +989,9 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val ALOUD_MS = 30_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 2
+        /** So long a dialog waits for the next words. */
+        private const val DIALOG_SECONDS = 30
+        private const val DIALOG_ON = "Режим диалога."
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L
         private const val MAX_HISTORY = 40
