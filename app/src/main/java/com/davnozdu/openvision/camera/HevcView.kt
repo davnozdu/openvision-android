@@ -11,9 +11,17 @@ class HevcView(private val surface: Surface) : AutoCloseable {
     /** Frames shown so far. */
     @Volatile var shown = 0
         private set
+    private val pacer = Pacer()
+    private var secondStart = 0L
+    private var arrived = 0
+    private var bytes = 0
+    private var lastArrival = 0L
+    private var longestGap = 0L
     private val info = MediaCodec.BufferInfo()
 
     @Synchronized fun show(frame: ByteArray, width: Int, height: Int, timeUs: Long, isConfig: Boolean) {
+        val now = System.nanoTime() / 1000
+        if (!isConfig) count(frame.size, now)
         try {
             val decoder = codec ?: MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC).also {
                 codec = it
@@ -31,7 +39,7 @@ class HevcView(private val surface: Surface) : AutoCloseable {
             var wait = if (isConfig) 0L else 25_000L
             while (true) {
                 val output = decoder.dequeueOutputBuffer(info, wait)
-                if (output >= 0) { decoder.releaseOutputBuffer(output, true); shown++; wait = 0 }
+                if (output >= 0) { decoder.releaseOutputBuffer(output, pacer.showAt(info.presentationTimeUs, now) * 1000); shown++; wait = 0 }
                 else if (output != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) break
             }
         } catch (e: IllegalStateException) {
@@ -39,6 +47,18 @@ class HevcView(private val surface: Surface) : AutoCloseable {
             Log.w("HevcView", "decoder restarted", e)
             close()
         }
+    }
+
+    /** Once a second, how the link is doing. */
+    private fun count(size: Int, now: Long) {
+        if (lastArrival != 0L) longestGap = maxOf(longestGap, now - lastArrival)
+        lastArrival = now
+        if (secondStart == 0L) secondStart = now
+        arrived++; bytes += size
+        val passed = now - secondStart
+        if (passed < 1_000_000) return
+        Log.i("HevcView", "${arrived * 1_000_000L / passed} fps, ${bytes * 8_000L / passed} kbit/s, longest gap ${longestGap / 1000} ms, held ${pacer.holdUs / 1000} ms")
+        secondStart = now; arrived = 0; bytes = 0; longestGap = 0
     }
 
     @Synchronized override fun close() { codec?.runCatching { stop() }; codec?.release(); codec = null }
