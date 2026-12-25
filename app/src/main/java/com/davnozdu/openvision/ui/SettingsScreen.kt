@@ -413,7 +413,7 @@ private fun Taught(settings: Settings, phrase: String) {
     fun change(edit: (List<Lesson>) -> List<Lesson>) { scope.launch { try { Lessons.edit(context, edit) } catch (_: IOException) { } } }
     Title("Выученные команды")
     Card { Toggle("Спрашивать «Верно?»", settings.askRight) { settings.askRight = it } }
-    Note("Когда простую команду поняла маленькая модель, «Рая» может спросить, верно ли; ответа она ждёт с открытым микрофоном. Без вопроса скажите «да» или «нет» сами, вызвав её в течение 30 секунд. После трёх «да» она выполняет её сразу, без модели и без вопроса. После «нет» так больше не делает. Звонки, будильники, напоминания и записи в календарь каждый раз разные, их она разбирает по словам и не запоминает.")
+    Note("Когда простую команду поняла маленькая модель, «Рая» спросит, верно ли, и подождёт ответа две секунды. После трёх «да» она выполняет её сразу, без модели и без вопроса. После «нет» так больше не делает. Звонки, будильники, напоминания и записи в календарь каждый раз разные, их она разбирает по словам и не запоминает.")
     OutlinedButton({ choosing = true }, Modifier.fillMaxWidth(), enabled = phrase.isNotBlank()) { Text(if (phrase.isBlank()) "Чтобы научить, введите фразу выше" else "Научить: «$phrase»") }
     DropdownMenu(choosing, { choosing = false }) {
         for ((name, title) in Learned.choice) DropdownMenuItem({ Text(title) }, { choosing = false; change { Learned.agree(it, phrase, name, Lesson.ENOUGH) } })

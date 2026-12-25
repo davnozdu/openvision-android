@@ -82,8 +82,10 @@ class Assistant(
     private var asked = false
     /** What the small model has understood and the owner has not confirmed yet. */
     private class TooLong : IOException()
-    private class Doubt(val phrase: String, val command: String, val done: Understood) { var askedAt = 0L }
+    private class Doubt(val phrase: String, val command: String, val done: Understood)
     private var doubt: Doubt? = null
+    /** «Верно?» has sounded, and its answer is waited for: two seconds and no longer. */
+    private var asking = false
     /** A command was carried out: there is nothing to talk about, and the microphone closes at once. */
     private var fulfilled = false
     /** She has invited to go on: «новый разговор», «включи камеру». */
@@ -121,12 +123,12 @@ class Assistant(
             keepListening()
         }
         // Someone is talking: the window must not close in the middle of a question.
-        else if (state.value.stage == Stage.LISTENING && text.isNotEmpty()) keepListening()
+        else if (state.value.stage == Stage.LISTENING && text.isNotEmpty() && (!asking || Verdict.of(text) != null)) keepListening()
     }
 
     fun onUtterance(text: String, language: String) {
         val called = wake.strip(text)
-        if (!busy() && judged(called ?: text)) return
+        if (!busy() && judged(called ?: text, called != null)) return
         if (meeting != null && !busy()) {
             // At a meeting everything is written down and nothing is answered.
             if (VoiceCommand.of(called ?: text) == VoiceCommand.MEETING_OFF) meeting(false) else scope.launch { note(text) }
@@ -174,6 +176,8 @@ class Assistant(
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
         begun = ""
+        doubt = null
+        asking = false
         if (busy()) interrupt()
         if (settings.ownModel) scope.launch { CommandModel.warm(context) }
         if (settings.ready) scope.launch { try { settings.client().warm() } catch (e: IOException) { Log.i("Assistant", "not warmed: ${e.message}") } catch (_: org.json.JSONException) { } }
@@ -309,12 +313,12 @@ class Assistant(
         }
     }
 
-    /** «Да» or «нет» to «Верно?»; what was said after it is the next request. */
-    private fun judged(text: String): Boolean {
-        val asked = doubt?.takeIf { it.askedAt > 0 } ?: return false
+    /** «Да» or «нет» to «Верно?»; what was said after it is the next request. Any other words are not for her, unless she was [named]. */
+    private fun judged(text: String, named: Boolean): Boolean {
+        val asked = doubt?.takeIf { asking } ?: return false
         doubt = null
-        if (SystemClock.elapsedRealtime() - asked.askedAt > DOUBT_MS) return false
-        val verdict = Verdict.of(text) ?: return false
+        asking = false
+        val verdict = Verdict.of(text) ?: return if (named) false else { finish(); true }
         teach { if (verdict.right) Learned.agree(it, asked.phrase, asked.command) else Learned.refuse(it, asked.phrase, asked.command) }
         val torch = asked.done.local as? LocalCommand.Torch
         if (!verdict.right && torch != null) Actions.torch(context, !torch.on)
@@ -332,7 +336,7 @@ class Assistant(
         doubt = null
         val order = Order.of(said)
         if (order != null && order.isEmpty()) {
-            orderUntil = SystemClock.elapsedRealtime() + DOUBT_MS
+            orderUntil = SystemClock.elapsedRealtime() + ORDER_MS
             speaker.chime()
             keepListening()
             return
@@ -693,8 +697,10 @@ class Assistant(
     private fun run(limit: Long = SILENCE_MS, turn: suspend () -> Unit) {
         window?.cancel()
         answer?.cancel()
+        if (asking) { asking = false; doubt = null }
         state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
         answer = scope.launch {
+            var put = false
             try {
                 coroutineScope {
                     // Whatever hangs, she does not keep silent for ever.
@@ -707,7 +713,8 @@ class Assistant(
                     turn()
                     watch.cancel()
                 }
-                doubt?.takeIf { it.askedAt == 0L }?.let { if (settings.askRight) say("Верно?"); it.askedAt = SystemClock.elapsedRealtime() }
+                put = settings.askRight && doubt != null
+                if (put) say("Верно?")
             } catch (e: CancellationException) { throw e
             } catch (e: CameraException) { doubt = null; say(e.message.orEmpty())
             } catch (e: TooLong) {
@@ -733,12 +740,11 @@ class Assistant(
             val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.trimEnd().endsWith("?") } == true
             val over = fulfilled || !asks && (ordered || !awaited && !settings.talkOn)
             awaited = false
-            // Unasked, «нет» or «да» still counts when she is called again soon.
-            val asking = doubt != null && settings.askRight
+            asking = put
             Log.i(TAG, if (asking || !over) "listening on" else "the talk is over")
             fulfilled = false
             ordered = false
-            if (asking) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
+            if (asking) keepListening() else if (over) listenOrWait() else keepListening()
         }
     }
 
@@ -838,7 +844,7 @@ class Assistant(
         cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
     }
 
-    private fun keepListening(seconds: Int = settings.followUpSeconds) {
+    private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else settings.followUpSeconds) {
         microphone(true)
         state.update { it.copy(stage = Stage.LISTENING) }
         window?.cancel()
@@ -846,6 +852,8 @@ class Assistant(
     }
 
     private fun listenOrWait() {
+        doubt = null
+        asking = false
         val now = state.value
         val open = settings.alwaysListen || now.translating || now.meeting || recorder?.needsHeadset == true
         val waits = !now.translating && !now.meeting && (settings.wakeRequired || !settings.alwaysListen)
@@ -908,7 +916,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
 
     companion object {
         private const val TAG = "Assistant"
-        private const val DOUBT_MS = 30_000L
+        private const val ORDER_MS = 30_000L
         /** So long she may think without a word. */
         private const val SILENCE_MS = 15_000L
         /** What the phone does by itself. */
@@ -926,7 +934,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val FULL_MS = 75_000L
         private const val ALOUD_MS = 30_000L
         /** For «да» or «нет»; without either the talk is over. */
-        private const val VERDICT_SECONDS = 5
+        private const val VERDICT_SECONDS = 2
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L
         private const val MAX_HISTORY = 40
