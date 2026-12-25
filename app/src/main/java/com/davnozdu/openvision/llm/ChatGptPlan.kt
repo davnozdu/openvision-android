@@ -205,8 +205,9 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
                 val why = e.message.orEmpty()
                 // Not every model can think as briefly as asked, and not every account may search. It is remembered, not asked each time.
                 val news = e.code in 400..403 && when {
-                    effort != null && "reasoning" in why -> refused.add("$name/$effort")
-                    "web_search" in why -> refused.add(SEARCH)
+                    "web_search" in why && "effort" !in why -> refused.add(SEARCH)
+                    // «Unsupported value: 'none' is not supported with the … model»: the reason is not always named.
+                    effort != null && e.code == 400 -> refused.add("$name/$effort")
                     else -> false
                 }
                 if (!news) { if (model.isBlank()) offered = null; throw e }
