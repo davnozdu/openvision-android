@@ -57,6 +57,8 @@ final class Feed {
     private int drawn;
     private final float[] turn = new float[16];
     private volatile Easy easy;
+    /** What «Очки» ask for: 1, or 2 for the middle of the picture alone. */
+    private volatile int zoom = 1;
 
     Feed() {
         thread.start();
@@ -199,7 +201,7 @@ final class Feed {
             float wanted = (float) t.size.getHeight() / t.size.getWidth(), have = (float) width / height;
             GLES20.glViewport(0, 0, t.size.getWidth(), t.size.getHeight());
             GLES20.glUseProgram(program);
-            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "s"), Math.max(1, have / wanted), Math.max(1, wanted / have));
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "s"), zoom * Math.max(1, have / wanted), zoom * Math.max(1, wanted / have));
             GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "b"), soft ? 0.007f : 0f);
             GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "m"), 1, false, turn, 0);
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
@@ -213,7 +215,7 @@ final class Feed {
         if (drawn++ % 300 == 0) Log.i(Hook.TAG, "frames of the glasses drawn: " + drawn);
     }
 
-    /** Record: length, flags (1 = decoder settings), width, height, time, HEVC data. */
+    /** Record: length, flags (bit 0: decoder settings, from bit 8: zoom less one), width, height, time, HEVC data. */
     private void read() {
         MediaCodec codec = null;
         try {
@@ -226,10 +228,13 @@ final class Feed {
                 if (length < 0 || length > 4_000_000) throw new IOException("bad record");
                 byte[] data = new byte[length];
                 in.readFully(data);
+                boolean settings = (flags & 1) != 0;
+                zoom = 1 + (flags >> 8 & 3);
                 if (codec == null) {
                     width = w; height = h;
                     MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, w, h);
                     format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
+                    format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 << 20); // the picture may be larger than announced
                     codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC);
                     codec.configure(format, decoded, null, 0);
                     codec.start();
@@ -239,9 +244,9 @@ final class Feed {
                     ByteBuffer b = codec.getInputBuffer(input);
                     b.clear();
                     b.put(data);
-                    codec.queueInputBuffer(input, 0, length, time, flags == 1 ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
+                    codec.queueInputBuffer(input, 0, length, time, settings ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
                 }
-                long wait = flags == 1 ? 0 : 25_000;
+                long wait = settings ? 0 : 25_000;
                 while (true) {
                     int output = codec.dequeueOutputBuffer(info, wait);
                     if (output >= 0) {

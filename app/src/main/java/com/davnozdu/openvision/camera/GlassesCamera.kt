@@ -51,6 +51,8 @@ class GlassesCamera(
     // For photos alone the smallest stream costs the least battery and Bluetooth.
     private var quality: VideoQuality = VideoQuality.LOW,
     private var frameRate: Int = 2,
+    /** 1080×1920 at 24 frames when there is Wi-Fi: more than the SDK offers, the glasses manage no more frames of this size. */
+    private val large: Boolean = false,
 ) : CameraSource {
     private val lock = Mutex()
     private var session: DeviceSession? = null
@@ -202,20 +204,22 @@ class GlassesCamera(
         try {
             val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
             fun set(name: String, value: Int) = format.javaClass.getDeclaredField(name).apply { isAccessible = true }.setInt(format, value)
-            size?.let { (width, height) -> set("width", width); set("height", height) }
-            if (rate > 0) set("frameRate", rate)
             set("bitRate", bitrate)
             if (!wifi || SystemClock.elapsedRealtime() < bluetoothUntil) return
             val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
             val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
             val index = lifecycle.javaClass.getDeclaredField("targetIndex").apply { isAccessible = true }
             for (owner in listOf(manager, lifecycle)) owner.javaClass.getDeclaredField("targetStates").apply { isAccessible = true }.set(owner, listOf(WIFI, BLUETOOTH))
+            val usual = listOf("width", "height", "frameRate").associateWith { format.javaClass.getDeclaredField(it).apply { isAccessible = true }.getInt(format) }
+            (size ?: if (large) 1080 to 1920 else null)?.let { (width, height) -> set("width", width); set("height", height) }
+            (if (rate > 0) rate else if (large) 24 else 0).let { if (it > 0) set("frameRate", it) }
             set("bitRate", wifiBitrate)
             Log.i(TAG, "asking for Wi-Fi, $wifiBitrate bit/s")
             scope.launch {
                 withTimeoutOrNull(2 * CONNECT_MS) {
                     while (stream.state.value != StreamState.STREAMING) {
                         if (index.getInt(lifecycle) > 0) {
+                            usual.forEach(::set)
                             set("bitRate", bitrate)
                             bluetoothUntil = SystemClock.elapsedRealtime() + WIFI_AGAIN_MS
                             Log.w(TAG, "no Wi-Fi link, Bluetooth with $bitrate bit/s")

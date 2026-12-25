@@ -2,6 +2,7 @@ package com.davnozdu.openvision
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
@@ -44,13 +45,21 @@ class FeedService : LifecycleService() {
     private var job: Job? = null
     private var server: ServerSocket? = null
     private var camera: GlassesCamera? = null
+    /** 2: the middle of the picture, twice as large. ChatGPT sends only 540×720 of what it gets, so small print needs this. */
+    @Volatile private var zoom = 1
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("feed", "Камера очков для других приложений", NotificationManager.IMPORTANCE_LOW))
-        val note = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setContentTitle("Камера очков подключена к ИИ").setOngoing(true).build()
+        if (intent?.action == ZOOM && job != null) {
+            zoom = if (zoom == 1) 2 else 1
+            Log.i(TAG, "zoom $zoom")
+            getSystemService(NotificationManager::class.java).notify(2, note())
+            return START_NOT_STICKY
+        }
+        zoom = 1
         try {
-            ServiceCompat.startForeground(this, 2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            ServiceCompat.startForeground(this, 2, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
         val token = intent?.getStringExtra("token")
         if (token?.length != 32) { stopSelf(); return START_NOT_STICKY }
@@ -62,6 +71,11 @@ class FeedService : LifecycleService() {
         }
         return START_NOT_STICKY
     }
+
+    private fun note() = NotificationCompat.Builder(this, "feed").setSmallIcon(R.drawable.ic_glasses).setOngoing(true)
+        .setContentTitle(if (zoom == 1) "Камера очков подключена к ИИ" else "ИИ видит крупный план")
+        .addAction(0, if (zoom == 1) "Крупнее, для текста" else "Весь кадр", PendingIntent.getService(this, 3, Intent(this, FeedService::class.java).setAction(ZOOM), PendingIntent.FLAG_IMMUTABLE))
+        .build()
 
     private suspend fun serve(token: String) {
         val listening = ServerSocket().also { server = it }
@@ -110,7 +124,7 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30).also { camera = it }
+        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true).also { camera = it }
         val out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         var sending: Job? = null
         try {
@@ -121,7 +135,7 @@ class FeedService : LifecycleService() {
                         stream.videoStream.collect { frame ->
                             if (!frame.isCompressed) return@collect
                             val data = frame.bytes()
-                            out.writeInt(data.size); out.writeInt(if (frame.isCodecConfig) 1 else 0); out.writeInt(frame.width); out.writeInt(frame.height)
+                            out.writeInt(data.size); out.writeInt((if (frame.isCodecConfig) 1 else 0) or (zoom - 1 shl 8)); out.writeInt(frame.width); out.writeInt(frame.height)
                             out.writeLong(frame.presentationTimeUs); out.write(data); out.flush()
                             frames++; bytes += data.size
                             val passed = SystemClock.elapsedRealtime() - since
@@ -147,7 +161,7 @@ class FeedService : LifecycleService() {
 
     override fun onDestroy() { end(); super.onDestroy() }
 
-    private companion object { const val TAG = "FeedService"; const val PORT = 38917
+    private companion object { const val TAG = "FeedService"; const val ZOOM = "zoom"; const val PORT = 38917
         val BLUETOOTH = setOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET)
         val GLASSES = Regex("ray-?ban|rb meta|meta|oakley", RegexOption.IGNORE_CASE)
     }
