@@ -157,7 +157,9 @@ class GlassesCamera(
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
                     if (!started) { ready.cancel(); null } else {
                         // Over Bluetooth the best quality takes a minute, this one 10 to 15 seconds.
-                        photo.capturePhoto(PhotoResolution.FULL, if (fast) PhotoQuality.HIGH else PhotoQuality.LOW)
+                        val wanted = if (fast) PhotoQuality.HIGH else PhotoQuality.LOW
+                        val usual = !denoise && straighten
+                        if (usual || !PhotoTuning.capture(photo, PhotoResolution.FULL, wanted, denoise, straighten)) photo.capturePhoto(PhotoResolution.FULL, wanted)
                         select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
                 }
@@ -305,6 +307,9 @@ class GlassesCamera(
         /** The same over Wi-Fi: the glasses take 5000 and refuse 6000. */
         @Volatile var wifiBitrate = 5_000_000
         @Volatile var wifi = true
+        /** Settings of a photo that the SDK hides, see [PhotoTuning]; these are its own values. */
+        @Volatile var denoise = false
+        @Volatile var straighten = true
         /** Another size of the picture, for measuring from the computer. */
         @Volatile var size: Pair<Int, Int>? = null
         /** Another number of frames, for measuring too. */
