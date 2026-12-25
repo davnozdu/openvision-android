@@ -1,14 +1,30 @@
 package com.davnozdu.openvision.speech
 
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import androidx.core.content.ContextCompat
 
 /** The microphone of the glasses is an ordinary Bluetooth headset microphone (HFP); it has to be asked for. */
-class AudioRoute(context: Context) {
+class AudioRoute(private val context: Context, private val hungUp: () -> Unit) {
     private val audio = context.getSystemService(AudioManager::class.java)
     var headset: AudioDeviceInfo? = null
         private set
+
+    /** For the glasses a talk is a call, and a touch of them hangs up. Only the system sends this. */
+    private val calls = object : BroadcastReceiver() {
+        private var connected = false
+        override fun onReceive(context: Context, intent: Intent) = when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, 0)) {
+            BluetoothHeadset.STATE_AUDIO_CONNECTED -> connected = true
+            BluetoothHeadset.STATE_AUDIO_DISCONNECTED -> if (connected) { connected = false; hungUp() } else Unit
+            else -> Unit
+        }
+    }
 
     /** Returns the name of the headset now in use, or null for the phone's microphone. */
     fun open(glassesMic: Boolean): String? {
@@ -21,11 +37,14 @@ class AudioRoute(context: Context) {
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         if (!audio.setCommunicationDevice(chosen)) { audio.mode = AudioManager.MODE_NORMAL; return null }
         headset = chosen
+        if (chosen.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+            ContextCompat.registerReceiver(context, calls, IntentFilter(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         return chosen.productName.toString()
     }
 
     fun close() {
-        if (headset == null) return
+        val old = headset ?: return
+        if (old.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) context.unregisterReceiver(calls)
         audio.clearCommunicationDevice()
         audio.mode = AudioManager.MODE_NORMAL
         headset = null

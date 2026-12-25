@@ -98,6 +98,9 @@ class Assistant(
         if (busy() || state.value.stage == Stage.LISTENING && !state.value.translating && !state.value.meeting) finish() else call()
     }
 
+    /** The talk was ended on the glasses. */
+    fun enough() { if (busy() || state.value.stage == Stage.LISTENING) finish() }
+
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
         if (busy()) interrupt()

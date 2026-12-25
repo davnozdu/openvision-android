@@ -137,7 +137,7 @@ class AssistantService : LifecycleService() {
     private fun open() {
         val (models, settings) = ready ?: return
         val brain = assistant ?: return
-        val audio = AudioRoute(this).also { route = it }
+        val audio = AudioRoute(this, ::hungUp).also { route = it }
         val headset = audio.open(settings.glassesMic)
         speaker?.headset = audio.headset
         fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
@@ -153,6 +153,13 @@ class AssistantService : LifecycleService() {
             onLive = { main { if (wanted) brain.onLive(it) } },
             onUtterance = { text, language -> main { if (wanted) brain.onUtterance(text, language) } },
             onError = { main { fail(it) } }).also { if (allLanguages) it.translate(true) }
+    }
+
+    private fun hungUp() {
+        Log.i("AssistantService", "hung up on the glasses")
+        assistant?.enough()
+        // A recording or a translation goes on and needs its microphone back.
+        if (wanted) lifecycleScope.launch { changing.withLock { if (wanted) { close(); open() } } }
     }
 
     private suspend fun close() {

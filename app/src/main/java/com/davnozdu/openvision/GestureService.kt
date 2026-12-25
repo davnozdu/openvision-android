@@ -103,6 +103,12 @@ class GestureService : LifecycleService() {
         if (now < passUntil) return false
         val once = event.keyCode in ONCE
         if (once && headset.active) { taken = event.keyCode; headset.stop(); return true }
+        // One touch in the middle of a talk with Raya ends it; otherwise it is the player's.
+        if (once && Assistant.state.value.stage.let { it == Stage.LISTENING || it == Stage.THINKING || it == Stage.SPEAKING }) {
+            taken = event.keyCode
+            if (event.repeatCount == 0) AssistantService.tap(this)
+            return true
+        }
         val settings = Settings(this)
         // Three unhurried taps come as one and two.
         if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && now - onceAt < SLOW_MS && Callee.of(settings.threeTaps) != Callee.PLAYER) {
