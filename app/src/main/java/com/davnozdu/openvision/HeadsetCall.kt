@@ -87,10 +87,11 @@ class HeadsetCall(private val context: Context) {
         finish()
     }
 
-    /** On an unlocked phone a held button opens a search instead of the assistant. */
+    /** On an unlocked phone a held button opens a search instead of the assistant. This is what the button would ask for: with
+     * ACTION_ASSIST Gemini only shows itself and hears nothing. */
     private fun open() {
         try {
-            context.startActivity(Intent(Intent.ACTION_ASSIST).setPackage(GEMINI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GEMINI).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: RuntimeException) { Log.w(TAG, "not opened", e) }
     }
 
