@@ -133,9 +133,10 @@ class GlassesCamera(
         close()
     }
 
-    /** A separate photo in full resolution. It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
+    /** A separate photo, at once and over Bluetooth: for Wi-Fi the glasses alone need three seconds, and only then would they take it.
+     * It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
     override suspend fun captureBest(): Photo {
-        val best = lock.withLock { if (recording != null) null else fullPhoto() }
+        val best = lock.withLock { if (recording != null) null else fullPhoto(overWifi) }
         return best ?: capture()
     }
 
@@ -172,12 +173,14 @@ class GlassesCamera(
         Unit
     }
 
-    private suspend fun fullPhoto(): Photo? {
+    private suspend fun fullPhoto(large: Boolean = true): Photo? {
+        val began = System.nanoTime()
+        fun ms() = (System.nanoTime() - began) / 1_000_000
         checkAccess()
         val current = connect()
         dropCamera()
-        val began = System.nanoTime()
-        val link = WifiLink.open(current)
+        val connected = ms()
+        val link = if (large) WifiLink.open(current) else null
         val fast = link != null
         var added: Camera? = null
         current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true))
@@ -192,17 +195,19 @@ class GlassesCamera(
                     val ready = async { photo.state.first { it == PhotoState.STARTED } }
                     val started = select { ready.onAwait { true }; failed.onAwait { false } }
                     if (!started) { ready.cancel(); null } else {
+                        Log.i(TAG, "photo: connected in $connected ms, asked for after ${ms()} ms")
                         // Over Bluetooth the best quality takes a minute, this one 10 to 15 seconds.
-                        val wanted = if (fast) PhotoQuality.HIGH else PhotoQuality.LOW
+                        val wanted = if (!large) photoQuality else if (fast) PhotoQuality.HIGH else PhotoQuality.LOW
+                        val size = if (large) PhotoResolution.FULL else photoSize
                         val usual = !denoise && straighten
-                        if (usual || !PhotoTuning.capture(photo, PhotoResolution.FULL, wanted, denoise, straighten)) photo.capturePhoto(PhotoResolution.FULL, wanted)
+                        if (usual || !PhotoTuning.capture(photo, size, wanted, denoise, straighten)) photo.capturePhoto(size, wanted)
                         select<PhotoCaptureData?> { taken.onAwait { it }; failed.onAwait { null } }
                     }
                 }
                 if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
                 failed.cancel(); taken.cancel()
                 data?.let {
-                    Log.i(TAG, "full photo: ${it.imageData.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms, ${if (fast) "Wi-Fi" else "Bluetooth"}")
+                    Log.i(TAG, "photo: ${it.imageData.size} bytes in ${ms()} ms, ${if (large) "FULL" else "$photoSize $photoQuality"}, ${if (fast) "Wi-Fi" else "Bluetooth"}")
                     val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
                     val whole = Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
                     withContext(Dispatchers.Default) { try { whole.closer(closer) } catch (e: IOException) { Log.w(TAG, "photo stays whole", e); whole } }
@@ -370,6 +375,11 @@ class GlassesCamera(
         /** Settings of a photo that the SDK hides, see [PhotoTuning]; these are its own values. */
         @Volatile var denoise = false
         @Volatile var straighten = true
+        /** What Bluetooth carries in time. */
+        @Volatile var photoSize = PhotoResolution.MEDIUM
+        @Volatile var photoQuality = PhotoQuality.MEDIUM
+        /** The largest photo over Wi-Fi, for measuring only: it takes 7 to 9 seconds. */
+        @Volatile var overWifi = false
         /** Another size of the picture, for measuring from the computer. */
         @Volatile var size: Pair<Int, Int>? = null
         /** Another number of frames, for measuring too. */

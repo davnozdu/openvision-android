@@ -122,7 +122,7 @@ class Device(private val context: Context, private val settings: Settings) {
         val places = context.getSystemService(LocationManager::class.java)
         val source = listOf(LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER).firstOrNull(places::isProviderEnabled)
             ?: return "Местоположение на телефоне выключено"
-        val here: Location = withTimeoutOrNull(8000) {
+        val here: Location = withTimeoutOrNull(3000) {
             suspendCancellableCoroutine<Location?> { c -> places.getCurrentLocation(source, null, context.mainExecutor) { if (c.isActive) c.resume(it) } }
         } ?: places.getLastKnownLocation(source)?.takeIf { System.currentTimeMillis() - it.time < 10 * 60_000 } ?: return "Не удалось определить место"
         val address = try {

@@ -202,7 +202,7 @@ class Assistant(
 
     fun record(on: Boolean) {
         interrupt()
-        run {
+        run(VIDEO_MS) {
             if (!on) { sayRecorded(); return@run }
             if (recorder != null) { say("Запись уже идёт."); return@run }
             cameraIdle?.cancel()
@@ -379,7 +379,7 @@ class Assistant(
         line(true, text)
         val local = understood.local?.takeIf { possible(it) }
         run {
-            if (local != null && fulfil(local, text)) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            if (local != null && inTime(local) { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
@@ -406,7 +406,7 @@ class Assistant(
         when (command) {
             is LocalCommand.Photo -> {
                 val eye = lens(command.phone)
-                // The glasses need 7 to 15 seconds: without a word it looks as if she had not heard.
+                // The glasses need some seconds: without a word it looks as if she had not heard.
                 say("Снимаю.")
                 val photo = shoot(eye, true)
                 closeCameraLater()
@@ -474,6 +474,10 @@ class Assistant(
         else -> phoneCamera
     }
 
+    /** A photo has its own limit, and before it she says «Снимаю». */
+    private suspend fun inTime(command: LocalCommand, act: suspend () -> Boolean): Boolean =
+        if (command is LocalCommand.Photo) act() else withTimeoutOrNull(PHONE_MS) { act() } ?: throw TooLong()
+
     private suspend fun shoot(eye: CameraSource, best: Boolean): Photo {
         withTimeoutOrNull(PHOTO_MS) { if (best) eye.captureBest() else eye.capture() }?.let { return it }
         Log.w(TAG, "no photo in time")
@@ -492,7 +496,7 @@ class Assistant(
         speak(if (audio.getStreamVolume(stream) != before) (if (up) "Сделал громче." else "Сделал тише.") else if (up) "Громче уже некуда." else "Тише уже некуда.")
     }
 
-    fun cameraMode(on: Boolean) = run {
+    fun cameraMode(on: Boolean) = run(VIDEO_MS) {
         if (on) { cameraIdle?.cancel(); camera.open() } else if (recorder == null) camera.close()
         state.update { it.copy(cameraOn = on) }
         say(if (on) "Камера включена. Спрашивайте, я вижу то же, что и вы." else "Камера выключена.")
@@ -587,7 +591,12 @@ class Assistant(
             try {
                 coroutineScope {
                     // Whatever hangs, she does not keep silent for ever.
-                    val watch = launch { delay(limit); if (state.value.stage == Stage.THINKING) throw TooLong() }
+                    val watch = launch {
+                        delay(THINKING_MS)
+                        if (state.value.stage == Stage.THINKING) speaker.say("Секунду.")
+                        delay(limit - THINKING_MS)
+                        if (state.value.stage == Stage.THINKING) throw TooLong()
+                    }
                     turn()
                     watch.cancel()
                 }
@@ -778,9 +787,14 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val TAG = "Assistant"
         private const val DOUBT_MS = 30_000L
         /** So long she may think without a word. */
-        private const val SILENCE_MS = 30_000L
+        private const val SILENCE_MS = 15_000L
+        /** What the phone does by itself. */
+        private const val PHONE_MS = 5_000L
+        /** The camera of the glasses comes up over Wi-Fi, or then over Bluetooth. */
+        private const val VIDEO_MS = 30_000L
+        private const val THINKING_MS = 4_000L
         private const val SUMMARY_MS = 120_000L
-        private const val PHOTO_MS = 20_000L
+        private const val PHOTO_MS = 5_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5
         private const val MAX_STEPS = 6

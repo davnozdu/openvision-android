@@ -35,7 +35,7 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
     }
 
     // Android may refuse the camera silently to an app that is not on the screen.
-    override suspend fun capture(): Photo = withTimeoutOrNull(8000) { take() }
+    override suspend fun capture(): Photo = withTimeoutOrNull(4500) { take() }
         ?: throw CameraException("Телефон не дал включить свою камеру. Разблокируйте его и попробуйте ещё раз")
 
     private suspend fun take(): Photo {

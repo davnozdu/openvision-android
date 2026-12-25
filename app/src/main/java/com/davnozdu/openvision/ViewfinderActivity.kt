@@ -62,6 +62,11 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         intent.getIntExtra("kbit", 0).let { if (it in 250..20_000) { GlassesCamera.bitrate = it * 1000; GlassesCamera.wifiBitrate = it * 1000 } }
         GlassesCamera.denoise = intent.getBooleanExtra("denoise", GlassesCamera.denoise)
         GlassesCamera.straighten = intent.getBooleanExtra("straighten", GlassesCamera.straighten)
+        try {
+            intent.getStringExtra("size")?.let { GlassesCamera.photoSize = com.meta.wearable.dat.camera.photo.types.PhotoResolution.valueOf(it) }
+            intent.getStringExtra("quality")?.let { GlassesCamera.photoQuality = com.meta.wearable.dat.camera.photo.types.PhotoQuality.valueOf(it) }
+        } catch (e: IllegalArgumentException) { android.util.Log.w("Viewfinder", "no such size", e) }
+        GlassesCamera.overWifi = intent.getBooleanExtra("full", false)
         GlassesCamera.rate = intent.getIntExtra("fps", 0)
         intent.getIntExtra("wide", 0).let { if (it in 200..4000) GlassesCamera.size = it to intent.getIntExtra("high", it * 16 / 9) }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
