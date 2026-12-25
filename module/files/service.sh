@@ -1,12 +1,12 @@
 #!/system/bin/sh
-# Lets «Очки» see two and three taps on the glasses before the player does.
+# Lets «Рая» see two and three taps on the glasses before the player does.
 APP=com.davnozdu.openvision
 META=com.facebook.stella
 until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 5; done
 pm grant $APP android.permission.SET_MEDIA_KEY_LISTENER
 
 # An assistant called from the glasses works only on a phone that is awake. In a pocket its display need not shine:
-# «Очки» writes a word into its own file. Waiting for it costs nothing.
+# «Рая» writes a word into its own file. Waiting for it costs nothing.
 screen() {
     file=/data/data/$APP/files/screen
     while true; do

@@ -5,5 +5,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 
-rootProject.name = "openvision-android"
+rootProject.name = "raya"
 include(":app")

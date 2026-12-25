@@ -28,8 +28,10 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - run: tools/build_module.sh
       - env: { GH_TOKEN: '${{ github.token }}' }
-        run: gh release upload apk build/module/ochki-camera.zip --clobber
+        run: gh release upload apk build/module/raya-camera.zip build/module/raya-camera.json --clobber
   apk:
+    # Phones install what is published here by themselves.
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -59,7 +61,11 @@ jobs:
       - name: Publish the APK
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          cp app/build/outputs/apk/release/app-release.apk ochki.apk
+          cp app/build/outputs/apk/release/app-release.apk raya.apk
+          # Always the same key: Android would refuse any other as an update.
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs raya.apk | grep -q 576be2d698f6832999fd17a2064aaaaa337461a05f22669855a8f676417f8738
+          echo "{\"code\": $GITHUB_RUN_NUMBER, \"sha256\": \"$(sha256sum raya.apk | cut -d' ' -f1)\"}" > raya.json
           gh release view apk >/dev/null 2>&1 || gh release create apk --prerelease -t "Последняя сборка" -n ""
-          gh release upload apk ochki.apk --clobber
+          gh release upload apk raya.apk --clobber
+          gh release upload apk raya.json --clobber
           gh release edit apk -n "Сборка ${GITHUB_RUN_NUMBER}, ${GITHUB_SHA}"

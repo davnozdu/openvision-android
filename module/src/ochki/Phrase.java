@@ -176,7 +176,7 @@ final class Phrase {
         }
     }
 
-    /** Whether «Очки» gives the phrase to somebody else: asked each time, so that a change in the settings acts at once. */
+    /** Whether «Рая» gives the phrase to somebody else: asked each time, so that a change in the settings acts at once. */
     private synchronized boolean taken() {
         try {
             new FileOutputStream(root.getFileDescriptor()).write('p');

@@ -13,7 +13,7 @@ enum class Callee(val id: String, val title: String, private val open: Intent?) 
     GEMINI("gemini", "Gemini", null),
     /** Its own entry for headsets closes at once unless ChatGPT is the phone's assistant; this link starts the voice talk. */
     CHATGPT("chatgpt", "ChatGPT", Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/voice")).setPackage("com.openai.chatgpt")),
-    OCHKI("ochki", "Помощник «Очков»", null);
+    OCHKI("ochki", "Помощник «Рая»", null);
 
     /** Opening another app from a pocket needs «поверх других приложений». */
     fun call(context: Context) {

@@ -48,7 +48,7 @@ fun VoiceScreen(state: AssistantState, glasses: GlassesStatus, actions: Actions,
     val on = state.stage != Stage.OFF
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            val ready = settings.key.isNotBlank() || settings.providerId == "custom"
+            val ready = settings.ready
             Pill({ openSettings(Page.AI) }) {
                 Box(Modifier.size(8.dp).background(if (!ready) Palette.Warn else if (on) Palette.Accent else Palette.Muted, CircleShape))
                 Text(if (ready) settings.provider.title else "Укажите ключ ИИ", style = MaterialTheme.typography.labelLarge)

@@ -36,7 +36,7 @@ static void setTransform(JNIEnv* env, jclass, jobject surface, jint transform) {
 static const char* const META = "com.facebook.stella";
 static const char* const PREFS = "/data/user/0/com.davnozdu.openvision/shared_prefs/settings.xml";
 
-// Apps that may be offered the glasses at all; which of them really are is chosen in «Очки».
+// Apps that may be offered the glasses at all; which of them really are is chosen in «Рая».
 static bool known(const std::string& app) {
     return app == "com.openai.chatgpt" || app == "com.google.android.apps.bard" || app == "com.google.android.googlequicksearchbox" || app == META
         // Video calls.
@@ -85,7 +85,7 @@ public:
     }
 
 private:
-    // Asks the root side, because this process may not read the settings of «Очки». Keeps the connection only for a yes.
+    // Asks the root side, because this process may not read the settings of «Рая». Keeps the connection only for a yes.
     bool chosen(const std::string& app) {
         root = api->connectCompanion();
         if (root < 0) return false;
@@ -128,7 +128,7 @@ private:
     }
 };
 
-// Whether the settings of «Очки» give the phrase to somebody other than Meta. No word about it there means Gemini.
+// Whether the settings of «Рая» give the phrase to somebody other than Meta. No word about it there means Gemini.
 static bool phraseTaken() {
     FILE* prefs = fopen(PREFS, "re");
     if (!prefs) return false;

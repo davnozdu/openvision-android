@@ -1,5 +1,7 @@
 package com.davnozdu.openvision.ui
 
+import kotlinx.coroutines.Job
+import android.content.ActivityNotFoundException
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,8 +57,10 @@ import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.GestureService
 import com.davnozdu.openvision.Settings
+import com.davnozdu.openvision.SignInService
 import com.davnozdu.openvision.SoundService
-import com.davnozdu.openvision.llm.LlmClient
+import com.davnozdu.openvision.Updates
+import com.davnozdu.openvision.llm.ChatGptPlan
 import com.davnozdu.openvision.speech.NativeTts
 import java.io.IOException
 import kotlin.math.roundToInt
@@ -98,7 +103,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
 
 @Composable
 private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Unit, actions: Actions) {
-    val ready = settings.key.isNotBlank() || settings.providerId == "custom"
+    val ready = settings.ready
     Title("ИИ")
     Card {
         Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
@@ -123,8 +128,35 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Card { Item(Icons.Glasses, "Жесты на очках", Callee.of(settings.threeTaps).title) { open(Page.GESTURES) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
-    Card { Item(Icons.Info, "Версия", BuildConfig.VERSION_NAME, onClick = null) }
+    Update(settings)
     Note("Речь распознаётся и озвучивается на телефоне. В ИИ уходят текст вопроса и снимки.")
+}
+
+@Composable
+private fun Update(settings: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val state by Updates.state.collectAsState()
+    var build by remember { mutableStateOf<Updates.Build?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    Card {
+        Item(Icons.Info, "Версия", BuildConfig.VERSION_NAME, onClick = null)
+        Divider()
+        Toggle("Обновлять автоматически", settings.autoUpdate) { settings.autoUpdate = it; Updates.schedule(context) }
+        Divider()
+        Item(Icons.Info, if (build == null) "Проверить обновление" else "Установить обновление", state) {
+            if (job?.isActive != true) job = scope.launch {
+                val found = build
+                when {
+                    found == null -> build = Updates.check()
+                    context.packageManager.canRequestPackageInstalls() -> { Updates.install(context.applicationContext, found); build = null }
+                    // Android asks once for the right to install.
+                    else -> context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName)))
+                }
+            }
+        }
+    }
+    Note("Новая сборка ставится сама раз в сутки: на зарядке, по Wi-Fi и когда очки не подключены. Первую установку Android попросит подтвердить.")
 }
 
 @Composable
@@ -143,7 +175,7 @@ private fun Ai(settings: Settings) {
             }
         }
     }
-    key(provider) { ProviderFields(settings) }
+    key(provider) { if (provider == "chatgpt") PlanFields(settings) else ProviderFields(settings) }
 }
 
 @Composable
@@ -165,7 +197,7 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
             Toggle(name, settings.cameraApps.containsAll(packages)) { on -> settings.cameraApps = if (on) settings.cameraApps + packages else settings.cameraApps - packages.toSet() }
         }
     }
-    Note("Пока очки надеты, эти приложения видят через них вместо задней камеры телефона. Очки сняты: работает обычная камера. После переключения перезапустите приложение. Нужен root и модуль «Очки: камера для ИИ».")
+    Note("Пока очки надеты, эти приложения видят через них вместо задней камеры телефона. Очки сняты: работает обычная камера. После переключения перезапустите приложение. Нужен root и модуль «Рая: камера для ИИ».")
     OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
     Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
     Card { Toggle("Снимок ближе", settings.closePhoto) { settings.closePhoto = it } }
@@ -201,7 +233,7 @@ private fun Sound(settings: Settings) {
 @Composable
 private fun Gestures(settings: Settings) {
     val context = LocalContext.current
-    if (!GestureService.allowed(context)) Note("Жестам нужно разрешение. Его выдаёт модуль «Очки: камера для ИИ» после перезагрузки или компьютер: adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER")
+    if (!GestureService.allowed(context)) Note("Жестам нужно разрешение. Его выдаёт модуль «Рая: камера для ИИ» после перезагрузки или компьютер: adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER")
     @Composable fun choice(title: String, now: String, usual: String = Callee.PLAYER.title, save: (String) -> Unit) {
         var chosen by remember { mutableStateOf(Callee.of(now)) }
         Title(title)
@@ -293,6 +325,45 @@ private fun Item(icon: ImageVector, title: String, value: String, warn: Boolean 
     if (onClick != null) Icon(Icons.Next, null, Modifier.size(18.dp), Palette.Muted)
 }
 
+/** As OpenAI asks of apps that use the plan: it must be plain whose plan pays, and where to limit it. */
+@Composable
+private fun PlanFields(settings: Settings) {
+    val context = LocalContext.current
+    val plan = remember { ChatGptPlan(settings) }
+    var signedIn by remember { mutableStateOf(plan.signedIn) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var result by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf(settings.model) }
+    var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var open by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun browse(url: String) = context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    fun attempt(what: suspend () -> Unit) {
+        job = scope.launch {
+            result = ""
+            try { what() } catch (e: IOException) { result = e.message ?: "Нет связи" } catch (e: JSONException) { result = "ChatGPT ответил непонятно" }
+            catch (e: ActivityNotFoundException) { result = "Нет браузера, чтобы открыть страницу входа" }
+            finally { SignInService.during(context, false) }
+            signedIn = plan.signedIn
+            job = null
+        }
+    }
+    if (!signedIn) {
+        Note("Помощник «Рая» будет отвечать за счёт вашего плана ChatGPT. Вопросы и снимки тратят его лимит. Переписку и память ChatGPT приложение не видит.")
+        Button({ attempt { plan.signIn { SignInService.during(context, true); browse(it) }; result = "Готово. Теперь ответы идут за счёт плана ChatGPT." } }, Modifier.fillMaxWidth(), enabled = job == null) { Text("Продолжить с ChatGPT") }
+        if (job != null) OutlinedButton({ job?.cancel(); job = null }, Modifier.fillMaxWidth()) { Text("Отменить вход") }
+    } else {
+        Note("Используется план ChatGPT: ${plan.email}")
+        OutlinedButton({ attempt { models = settings.client().models(); open = models.isNotEmpty() } }, Modifier.fillMaxWidth(), enabled = job == null) {
+            Text(if (model.isBlank()) "Модель: выбирает ChatGPT" else "Модель: $model")
+        }
+        DropdownMenu(open, { open = false }) { for (m in models) DropdownMenuItem({ Text(m) }, { model = m; settings.model = m; open = false }) }
+        OutlinedButton({ browse(ChatGptPlan.USAGE) }, Modifier.fillMaxWidth()) { Text("Расход и лимит для «Раи»") }
+        OutlinedButton({ attempt { plan.signOut() } }, Modifier.fillMaxWidth(), enabled = job == null) { Text("Выйти") }
+    }
+    if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
+}
+
 @Composable
 private fun ProviderFields(settings: Settings) {
     var model by remember { mutableStateOf(settings.model) }
@@ -307,7 +378,7 @@ private fun ProviderFields(settings: Settings) {
         result = "Проверяю…"
         scope.launch {
             result = try {
-                models = LlmClient(settings.url, settings.key, settings.model).models()
+                models = settings.client().models()
                 open = models.isNotEmpty()
                 "Ключ работает, моделей: ${models.size}"
             } catch (e: IOException) { e.message ?: "Нет связи" } catch (e: JSONException) { "Сервер ответил непонятно" }

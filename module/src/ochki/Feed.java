@@ -35,7 +35,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
-/** Video of the glasses: from the app «Очки» through a local connection, decoded and drawn on the app's surfaces. */
+/** Video of the glasses: from the app «Рая» through a local connection, decoded and drawn on the app's surfaces. */
 final class Feed {
     private static final int PORT = 38917;
     private static final int ROTATE_90 = 4;
@@ -62,7 +62,7 @@ final class Feed {
     private int drawn;
     private final float[] turn = new float[16];
     private volatile Easy easy;
-    /** What «Очки» ask for: 1, or 2 for the middle of the picture alone. */
+    /** What «Рая» asks for: 1, or 2 for the middle of the picture alone. */
     private volatile int zoom = 1;
 
     Feed() {
@@ -84,7 +84,7 @@ final class Feed {
             try {
                 socket.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 500);
                 socket.setTcpNoDelay(true);
-                socket.setSoTimeout(4000); // «Очки» find out whether the glasses are worn
+                socket.setSoTimeout(4000); // «Рая» finds out whether the glasses are worn
                 socket.getOutputStream().write(token);
                 int answer = socket.getInputStream().read();
                 if (answer == 1) { socket.setSoTimeout(0); return socket; }

@@ -1,5 +1,9 @@
 package com.davnozdu.openvision
 
+import com.davnozdu.openvision.llm.ChatGptPlan
+import com.davnozdu.openvision.llm.LlmClient
+import com.davnozdu.openvision.llm.Model
+import com.davnozdu.openvision.llm.PlanClient
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -28,6 +32,13 @@ class Settings(context: Context) {
     var key: String
         get() = secret("key_$providerId")
         set(v) = keep("key_$providerId", v)
+    /** The sign-in to ChatGPT, see [ChatGptPlan]. */
+    var chatGpt: String
+        get() = secret("chatgpt")
+        set(v) = keep("chatgpt", v)
+    /** Whether there is somebody to answer. */
+    val ready get() = when (providerId) { "custom" -> true; "chatgpt" -> ChatGptPlan(this).signedIn; else -> key.isNotBlank() }
+    fun client(): Model = if (providerId == "chatgpt") PlanClient(ChatGptPlan(this), model) else LlmClient(url, key, model)
     var searchKey: String
         get() = secret("search_key")
         set(v) = keep("search_key", v)
@@ -57,6 +68,7 @@ class Settings(context: Context) {
     var heyMeta by text("hey_meta", "gemini")
     /** How the sound of other apps is shaped while it plays in the glasses, see [SoundService]. */
     var sound by text("sound", "off")
+    var autoUpdate by flag("auto_update", true)
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)
@@ -79,6 +91,7 @@ class Settings(context: Context) {
         val PROVIDERS = listOf(
             Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
             Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),
+            Provider("chatgpt", "ChatGPT по подписке", ChatGptPlan.API, "", "Ваш план Plus или Pro, без ключа"),
             Provider("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "Ключ API, подписка ChatGPT не действует"),
             Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "Сотни моделей по одному ключу"),
             Provider("custom", "Свой сервер", "", "", "Любой адрес, совместимый с OpenAI"),
