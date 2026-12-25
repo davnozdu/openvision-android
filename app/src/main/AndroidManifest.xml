@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- To open Gemini or ChatGPT at a touch of the glasses while the phone is in the pocket -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Two and three taps on the glasses; given by the root module or adb, see GestureService -->
     <uses-permission android:name="android.permission.SET_MEDIA_KEY_LISTENER" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

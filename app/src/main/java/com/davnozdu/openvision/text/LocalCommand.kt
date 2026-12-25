@@ -18,8 +18,18 @@ sealed interface LocalCommand {
     data class RemindAt(val day: Int, val time: java.time.LocalTime, val text: String) : LocalCommand
     /** «позвони маме»: who that is, is found out from the contacts. */
     data class Call(val order: String) : LocalCommand
+    data class Torch(val on: Boolean) : LocalCommand
+    /** play, pause, next or prev. */
+    data class Media(val action: String) : LocalCommand
+    data class Volume(val percent: Int) : LocalCommand
+    data class TakeNote(val text: String) : LocalCommand
+    /** [days] by [WEEK]; none for a single time. */
+    data class Alarm(val time: java.time.LocalTime, val days: List<String>) : LocalCommand
+    /** By the names of the small model: maps, telegram… */
+    data class OpenApp(val app: String) : LocalCommand
 
     companion object {
+        val WEEK = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
         private val filler = setOf("рая", "ну", "пожалуйста", "окей", "слушай", "скажи", "подскажи", "мне", "давай", "а", "сейчас", "быстро")
         private val small = listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
             "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать")
@@ -52,6 +62,7 @@ sealed interface LocalCommand {
                 Regex("^(прочитай|прочти|есть|какие|покажи)( новые| непрочитанные)? (смс|sms|эсэмэс|эсэмэски|смски)$|^новые (смс|sms|эсэмэс|смски)$").matches(text) -> NewMessages
                 Regex("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$").matches(text) ->
                     Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
+                Regex("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)$").matches(text) -> Torch(text.startsWith("включи") || text.startsWith("зажги"))
                 Regex("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
                 else -> {
                     timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }

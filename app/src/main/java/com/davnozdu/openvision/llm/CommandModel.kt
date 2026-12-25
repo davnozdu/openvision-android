@@ -26,9 +26,10 @@ object CommandModel {
     private const val TAG = "Commands"
     /** More would cost more than it saves: the cloud answers in a second or two. */
     private const val PATIENCE = 700
-    private const val MOST_TOKENS = 64
+    private const val MOST_TOKENS = 96
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "commands") }.asCoroutineDispatcher()
     private var handle = 0L
+    private var system = ""
 
     fun file(context: Context) = File(context.filesDir, "commands.gguf")
 
@@ -52,8 +53,9 @@ object CommandModel {
     suspend fun ask(context: Context, phrase: String): Reply? = withContext(thread) {
         try {
             if (!open(context)) return@withContext null
+            if (system.isEmpty()) system = context.assets.open("command_model.txt").bufferedReader().use { it.readText() }
             val began = System.nanoTime()
-            val text = NativeCommands.nativeAsk(handle, ModelAnswer.prompt(phrase).toByteArray(), MOST_TOKENS, PATIENCE)?.decodeToString()?.trim()
+            val text = NativeCommands.nativeAsk(handle, ModelAnswer.prompt(system, phrase).toByteArray(), MOST_TOKENS, PATIENCE)?.decodeToString()?.trim()
             val millis = (System.nanoTime() - began) / 1_000_000
             Log.i(TAG, if (text == null) "no answer in $millis ms" else "answered in $millis ms")
             text?.let { Reply(it, millis) }

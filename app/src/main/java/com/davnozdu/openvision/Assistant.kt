@@ -23,6 +23,7 @@ import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Wording
 import com.davnozdu.openvision.llm.CommandModel
 import com.davnozdu.openvision.tools.Access
+import com.davnozdu.openvision.tools.Actions
 import com.davnozdu.openvision.tools.Reminders
 import com.davnozdu.openvision.tools.Tools
 import java.io.IOException
@@ -322,13 +323,13 @@ class Assistant(
     /** False when the phone cannot do it alone after all, and the question goes to the AI. */
     private suspend fun fulfil(command: LocalCommand, text: String): Boolean {
         when (command) {
-            LocalCommand.Photo -> {
-                val lens = lens(command.phone)
-                val photo = lens.captureBest()
+            is LocalCommand.Photo -> {
+                val eye = lens(command.phone)
+                val photo = eye.captureBest()
                 closeCameraLater()
                 withContext(Dispatchers.IO) { photo.save(context) }
                 keep(photo, false)
-                say(if (lens === phoneCamera && camera !== phoneCamera) "Готово, снято телефоном, снимок в галерее." else "Готово, снимок в галерее.")
+                say(if (eye === phoneCamera && camera !== phoneCamera) "Готово, снято телефоном, снимок в галерее." else "Готово, снимок в галерее.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -341,6 +342,23 @@ class Assistant(
                 Reminders.add(context, System.currentTimeMillis() + command.minutes * 60_000L, command.text)
                 say("Хорошо, через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".")
             }
+            is LocalCommand.Torch -> say(Actions.torch(context, command.on) ?: return false)
+            // Nothing is said: the music itself is the answer.
+            is LocalCommand.Media -> { finish(); scope.launch { delay(1200); Actions.media(context, command.action) } }
+            is LocalCommand.Volume -> {
+                val audio = context.getSystemService(AudioManager::class.java)
+                for (stream in listOf(AudioManager.STREAM_MUSIC, AudioManager.STREAM_VOICE_CALL)) {
+                    val least = audio.getStreamMinVolume(stream)
+                    try { audio.setStreamVolume(stream, least + (audio.getStreamMaxVolume(stream) - least) * command.percent / 100, 0) } catch (e: SecurityException) { Log.w(TAG, "volume", e) }
+                }
+                say("Громкость " + Aloud.count(command.percent, "процент", "процента", "процентов") + ".")
+            }
+            is LocalCommand.TakeNote -> {
+                Notes.save(context, Note(System.currentTimeMillis(), command.text.replaceFirstChar { it.uppercaseChar() }.take(60), command.text))
+                say("Записала в заметки.")
+            }
+            is LocalCommand.Alarm -> say(Actions.alarm(context, command) ?: return false)
+            is LocalCommand.OpenApp -> say(Actions.open(context, command.app) ?: return false)
             is LocalCommand.RemindAt -> {
                 val at = java.time.LocalDate.now().plusDays(command.day.toLong()).atTime(command.time)
                 if (!at.isAfter(LocalDateTime.now())) return false
@@ -525,7 +543,7 @@ class Assistant(
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        photo = photo ?: lens(if (args.optString("camera") == "phone") true else null).let { if (save || detailed) it.captureBest() else it.capture() }.also { closeCameraLater() }
+                        photo = photo ?: lens(if (call.arguments.optString("camera") == "phone") true else null).let { if (save || detailed) it.captureBest() else it.capture() }.also { closeCameraLater() }
                         if (save) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }

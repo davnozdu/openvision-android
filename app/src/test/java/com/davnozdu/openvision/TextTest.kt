@@ -110,16 +110,21 @@ class TextTest {
     }
 
     @Test fun smallModelIsTrustedOnlyWithinItsRules() {
-        fun read(answer: String, phrase: String) = ModelAnswer.read(answer, phrase)
-        assertEquals("<start_of_turn>user\nсделай еще фото<end_of_turn>\n<start_of_turn>model\n", ModelAnswer.prompt("Сделай ещё фото!"))
-        assertEquals(Understood(local = LocalCommand.Photo()), read("photo()", "Щёлкни-ка нас"))
-        assertEquals(Understood(VoiceCommand.RECORD), read("video_start()", "Снимай всё, что происходит"))
-        assertEquals(Understood(local = LocalCommand.Call("позвони мама чехия")), read("call(мама чехия)", "Набери-ка маму в Чехии"))
-        assertEquals(Understood(local = LocalCommand.Remind(20, "выключить суп")), read("remind_in(20,выключить суп)", "Минут через двадцать напомни суп выключить"))
-        assertEquals(Understood(local = LocalCommand.RemindAt(1, java.time.LocalTime.of(9, 0), "позвонить врачу")), read("remind_at(завтра,09:00,позвонить врачу)", "Напомни завтра в девять позвонить врачу"))
-        assertEquals(Understood(local = LocalCommand.Calendar(1)), read("calendar(завтра)", "Чем я занят завтра"))
-        for (bad in listOf("нет", "", "photo", "photo(1)", "call()", "call(папа)", "timer(много)", "timer(0)", "calendar(вчера)", "remind_at(завтра,25:00,маме)", "remind_in(5)", "fly(маме)", "photo() photo()"))
+        fun read(call: String, phrase: String) = ModelAnswer.read("<start_function_call>call:$call<end_function_call>", phrase)
+        assertEquals("<start_of_turn>developer\nS<end_of_turn>\n<start_of_turn>user\nсделай еще фото<end_of_turn>\n<start_of_turn>model\n", ModelAnswer.prompt("S", "Сделай ещё фото!"))
+        assertEquals(Understood(local = LocalCommand.Photo()), read("device_control{\"action\":\"take_photo\"}", "Щёлкни-ка нас"))
+        assertEquals(Understood(local = LocalCommand.Photo(true)), read("device_control{\"action\":\"take_photo\"}", "Щёлкни-ка нас на телефон"))
+        assertEquals(Understood(VoiceCommand.RECORD), read("device_control{\"action\":\"record_video_start\"}", "Снимай всё, что происходит"))
+        assertEquals(Understood(local = LocalCommand.Call("позвони мама чехия")), read("call_contact{\"name\":\"Мама\",\"phone_type\":\"cz\"}", "Набери-ка маму в Чехии"))
+        assertEquals(Understood(local = LocalCommand.Remind(20, "выключить суп")), read("set_reminder{\"text\":\"выключить суп\",\"in_minutes\":20}", "Минут через двадцать напомни суп выключить"))
+        assertEquals(Understood(local = LocalCommand.RemindAt(1, java.time.LocalTime.of(9, 0), "позвонить врачу")),
+            read("set_reminder{\"text\":\"позвонить врачу\",\"day_offset\":1,\"time\":\"09:00\"}", "Напомни завтра в девять позвонить врачу"))
+        assertEquals(Understood(local = LocalCommand.Calendar(1)), read("read_calendar{\"day_offset\":1,\"days\":1}", "Чем я занят завтра"))
+        assertEquals(Understood(local = LocalCommand.Alarm(java.time.LocalTime.of(6, 45), listOf("mon", "tue"))), read("set_alarm{\"time\":\"06:45\",\"days\":[\"mon\",\"tue\"]}", "Будильник"))
+        for (bad in listOf("device_control{}", "device_control{\"action\":\"wifi_off\"}", "call_contact{}", "call_contact{\"name\":\"Папа\"}", "call_contact{\"number\":\"112\"}", "set_timer{\"minutes\":0}",
+            "set_timer{\"minutes\":\"много\"}", "read_calendar{\"day_offset\":5}", "set_alarm{\"time\":\"25:00\"}", "set_reminder{\"text\":\"маме\"}", "fly{\"name\":\"Мама\"}", "device_info{", "device_control{\"action\":\"stop\"}} {"))
             assertEquals(bad, false, read(bad, "Позвони маме завтра").known)
+        assertEquals(false, ModelAnswer.read("Не команда.", "Позвони маме").known)
     }
 
     /** Phrases that are not among the examples: a command may be missed, but never mistaken. */

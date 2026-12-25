@@ -9,11 +9,14 @@
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-enum { CONTEXT = 512, ROOM = 1024 };
+enum { CONTEXT = 1024, ROOM = 1024 };
 
 typedef struct {
     struct llama_model *model;
     struct llama_context *ctx;
+    /* The last prompt: its beginning, the same every time, is not read again. */
+    llama_token held[CONTEXT];
+    int count;
 } brain_t;
 
 static void quiet(enum ggml_log_level level, const char *text, void *data) {
@@ -50,6 +53,7 @@ Java_com_davnozdu_openvision_llm_NativeCommands_nativeOpen(JNIEnv *env, jclass c
             struct llama_context_params cp = llama_context_default_params();
             cp.n_ctx = CONTEXT;
             cp.n_batch = CONTEXT;
+            cp.swa_full = true; /* or the beginning could not be kept */
             cp.n_threads = threads;
             cp.n_threads_batch = threads;
             b->ctx = llama_init_from_model(b->model, cp);
@@ -81,11 +85,18 @@ Java_com_davnozdu_openvision_llm_NativeCommands_nativeAsk(JNIEnv *env, jclass c,
     int len = 0;
     bool done = false;
     int kinds = llama_vocab_n_tokens(vocab);
-    llama_memory_clear(llama_get_memory(b->ctx), true);
-    struct llama_batch batch = llama_batch_get_one(tokens, count);
+    int same = 0;
+    while (same < count - 1 && same < b->count && b->held[same] == tokens[same]) same++;
+    if (!llama_memory_seq_rm(llama_get_memory(b->ctx), 0, same, -1)) {
+        llama_memory_clear(llama_get_memory(b->ctx), true);
+        same = 0;
+    }
+    b->count = 0;
+    struct llama_batch batch = llama_batch_get_one(tokens + same, count - same);
     llama_token next;
     for (int i = 0; i < most && now() < end; i++) {
-        if (llama_decode(b->ctx, batch) != 0) break;
+        if (llama_decode(b->ctx, batch) != 0) { b->count = 0; llama_memory_clear(llama_get_memory(b->ctx), true); break; }
+        if (i == 0) { memcpy(b->held, tokens, (size_t)count * sizeof *tokens); b->count = count; }
         const float *logits = llama_get_logits_ith(b->ctx, -1);
         if (!logits) break;
         next = 0;
