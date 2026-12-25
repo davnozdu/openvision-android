@@ -141,6 +141,9 @@ class VideoRecorder(private val context: Context) {
         }
     }
 
+    /** Another stream is about to begin, with a clock of its own. */
+    @Synchronized fun cut() { finishPiece(); shiftUs = null; config = null }
+
     /** Closes the last file; returns how many were saved. */
     @Synchronized fun finish(): Int {
         if (closed) return saved

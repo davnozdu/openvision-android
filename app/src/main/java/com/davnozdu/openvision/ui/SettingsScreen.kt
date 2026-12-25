@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.Settings
+import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.NativeTts
 import java.io.IOException
@@ -57,7 +58,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -74,6 +75,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.AI -> Ai(settings)
                 Page.GLASSES -> Glasses(settings, glasses, actions)
                 Page.TALK -> Talk(settings)
+                Page.SOUND -> Sound(settings)
                 Page.VOICE -> Voice(settings)
                 Page.SEARCH -> {
                     Note("Для новостей, погоды, цен и отзывов нужен ключ Tavily. Его дают бесплатно на tavily.com, с месячным лимитом. Без ключа помощник находит только справочные факты.")
@@ -84,7 +86,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -112,6 +114,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Divider()
         Item(Icons.Speaker, "Голос помощника", NativeTts.VOICES.getOrNull(settings.voice)?.second.orEmpty()) { open(Page.VOICE) }
     }
+    Title("Звук")
+    Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
     Card { Item(Icons.Info, "Версия", BuildConfig.VERSION_NAME, onClick = null) }
     Note("Речь распознаётся и озвучивается на телефоне. В ИИ уходят текст вопроса и снимки.")
@@ -158,6 +162,8 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
     Note("Пока очки надеты, эти приложения видят через них вместо задней камеры телефона. Очки сняты: работает обычная камера. После переключения перезапустите приложение. Нужен root и модуль «Очки: камера для ИИ».")
     OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
     Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
+    Card { Toggle("Чёткое видео", settings.sharpVideo) { settings.sharpVideo = it } }
+    Note("Запись 1080×1920, до 24 кадров в секунду: лучше видны детали и текст. Выключено: 720×1280 и 30 кадров, движение плавнее. Нужен Wi-Fi между очками и телефоном, приложение включает его само на время записи.")
     if (!glasses.ready) Note("Сначала включите режим разработчика для очков в приложении Meta AI, затем нажмите «Подключить».")
     Card {
         Toggle("Микрофон очков", settings.glassesMic) { settings.glassesMic = it }
@@ -165,6 +171,23 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
         Toggle("Камера очков", settings.glassesCamera) { settings.glassesCamera = it }
     }
     Note("Если выключить, помощник возьмёт микрофон или камеру телефона.")
+}
+
+@Composable
+private fun Sound(settings: Settings) {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(SoundService.mode(settings)) }
+    Card {
+        SoundService.Mode.entries.forEachIndexed { i, m ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().selectable(mode == m, role = Role.RadioButton) { mode = m; settings.sound = m.id; SoundService.refresh(context) }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(m.title)
+                if (mode == m) Icon(Icons.Check, null, tint = Palette.Accent)
+            }
+        }
+    }
+    Note("Действует сразу и на все приложения, пока звук идёт в очки. «Передачи и книги» выравнивает громкость голосов и делает речь разборчивее на улице. «Музыка» добавляет басов и воздуха.")
+    Note("Когда вы обращаетесь к помощнику, музыка встаёт на паузу и продолжается сама.")
 }
 
 @Composable

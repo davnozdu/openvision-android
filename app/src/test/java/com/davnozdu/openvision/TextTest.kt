@@ -39,6 +39,10 @@ class TextTest {
         assertEquals(VoiceCommand.MEETING_OFF, VoiceCommand.of("Стоп, конспект."))
         assertNull(VoiceCommand.of("Не надо вести конспект"))
         assertNull(VoiceCommand.of("Какую камеру купить?"))
+        assertEquals(VoiceCommand.LOUDER, VoiceCommand.of("Сделай погромче, пожалуйста"))
+        assertEquals(VoiceCommand.QUIETER, VoiceCommand.of("Потише."))
+        assertEquals(VoiceCommand.STOP, VoiceCommand.of("Тихо!"))
+        assertNull(VoiceCommand.of("Кто поёт громче всех?"))
     }
 
     @Test fun sentencesComeAsSoonAsTheyEnd() {

@@ -1,6 +1,8 @@
 package com.davnozdu.openvision
 
 import android.content.Context
+import android.media.AudioManager
+import android.os.SystemClock
 import android.util.Log
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.CameraSource
@@ -13,6 +15,10 @@ import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import com.davnozdu.openvision.tools.Tools
+import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,10 +31,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 enum class Stage(val title: String) {
     OFF("Выключен"), LOADING("Запускаюсь…"), WAITING("Жду обращения"), LISTENING("Слушаю"), THINKING("Думаю…"), SPEAKING("Отвечаю")
@@ -114,6 +116,7 @@ class Assistant(
 
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
+        if (!busy()) speaker.loudness.hear(pcm, n)
         val current = recorder ?: return
         current.sound(pcm.copyOf(n), 16_000)
         // Say it at once: the walk goes on, and nothing more is being recorded.
@@ -130,7 +133,7 @@ class Assistant(
             fresh.onHeadsetNeeded = { scope.launch { if (recorder === fresh) microphone(true) } }
             recorder = fresh
             try {
-                camera.record(fresh) { scope.launch { if (recorder === fresh) speak(stopRecording()) } }
+                film(fresh)
                 state.update { it.copy(recording = true) }
                 say("Записываю.")
             } catch (e: Exception) {
@@ -138,6 +141,24 @@ class Assistant(
                 camera.stopRecording()
                 fresh.finish()
                 throw e
+            }
+        }
+    }
+
+    /** The link may break on a walk: go on in a new file, unless it breaks at once again. */
+    private suspend fun film(current: VideoRecorder) {
+        val began = SystemClock.elapsedRealtime()
+        camera.record(current) {
+            scope.launch {
+                if (recorder !== current) return@launch
+                if (current.failure == null && SystemClock.elapsedRealtime() - began > 20_000) {
+                    try {
+                        withContext(Dispatchers.IO) { current.cut() }
+                        film(current)
+                        return@launch
+                    } catch (e: CameraException) { Log.w("Assistant", "recording not resumed", e) }
+                }
+                if (recorder === current) speak(stopRecording())
             }
         }
     }
@@ -163,6 +184,8 @@ class Assistant(
     private fun handle(text: String) {
         when (VoiceCommand.of(text)) {
             VoiceCommand.STOP -> { interrupt(); return }
+            VoiceCommand.LOUDER -> { volume(true); return }
+            VoiceCommand.QUIETER -> { volume(false); return }
             VoiceCommand.NEW_CHAT -> { history.clear(); startedAt = System.currentTimeMillis(); state.update { it.copy(lines = emptyList()) }; speak("Начинаем заново."); return }
             VoiceCommand.CAMERA_ON -> { cameraMode(true); return }
             VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
@@ -186,6 +209,17 @@ class Assistant(
             }
             splitter.finish().forEach { speaker.say(SpeechText.prepare(it)) }
         }
+    }
+
+    /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */
+    private fun volume(up: Boolean) {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val stream = if (speaker.headset != null) AudioManager.STREAM_VOICE_CALL else AudioManager.STREAM_MUSIC
+        val before = audio.getStreamVolume(stream)
+        val step = maxOf(1, audio.getStreamMaxVolume(stream) / 8)
+        val wanted = (before + if (up) step else -step).coerceIn(audio.getStreamMinVolume(stream), audio.getStreamMaxVolume(stream))
+        try { audio.setStreamVolume(stream, wanted, 0) } catch (e: SecurityException) { Log.w("Assistant", "volume", e) }
+        speak(if (audio.getStreamVolume(stream) != before) (if (up) "Сделал громче." else "Сделал тише.") else if (up) "Громче уже некуда." else "Тише уже некуда.")
     }
 
     fun cameraMode(on: Boolean) = run {

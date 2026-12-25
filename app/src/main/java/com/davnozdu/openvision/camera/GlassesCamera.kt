@@ -62,6 +62,8 @@ class GlassesCamera(
     /** Sound of the glasses' own microphones along with the video; only while recording. */
     private var codec: AudioCodec? = null
     @Volatile private var lastError: String? = null
+    /** The size asked for past the SDK, which goes on naming its own one. */
+    @Volatile private var real: Pair<Int, Int>? = null
 
     override suspend fun open() = lock.withLock { ensureStreaming(); Unit }
 
@@ -92,7 +94,7 @@ class GlassesCamera(
                 launch(Dispatchers.IO) {
                     // Late frames wait in memory while the storage is busy: a lost one would spoil the video until the next key frame.
                     stream.videoStream.buffer(Channel.UNLIMITED).collect { frame ->
-                        if (frame.isCompressed) recorder.video(frame.bytes(), frame.presentationTimeUs, frame.width, frame.height)
+                        if (frame.isCompressed) recorder.video(frame.bytes(), frame.presentationTimeUs, real?.first ?: frame.width, real?.second ?: frame.height)
                     }
                 }
                 session?.let { recordMotion(it, recorder) }
@@ -187,6 +189,7 @@ class GlassesCamera(
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> lastError = error.description })
         val opened = added ?: run { close(); throw CameraException("Камера очков не включилась" + reason(lastError)) }
         camera = opened
+        real = null
         if (frameRate > 2) tune(opened.stream)
         onStream(opened.stream)
         opened.stream.start().onFailure { error, _ -> lastError = error.description }
@@ -211,7 +214,7 @@ class GlassesCamera(
             val index = lifecycle.javaClass.getDeclaredField("targetIndex").apply { isAccessible = true }
             for (owner in listOf(manager, lifecycle)) owner.javaClass.getDeclaredField("targetStates").apply { isAccessible = true }.set(owner, listOf(WIFI, BLUETOOTH))
             val usual = listOf("width", "height", "frameRate").associateWith { format.javaClass.getDeclaredField(it).apply { isAccessible = true }.getInt(format) }
-            (size ?: if (large) 1080 to 1920 else null)?.let { (width, height) -> set("width", width); set("height", height) }
+            (size ?: if (large) 1080 to 1920 else null)?.let { (width, height) -> set("width", width); set("height", height); real = width to height }
             (if (rate > 0) rate else if (large) 24 else 0).let { if (it > 0) set("frameRate", it) }
             set("bitRate", wifiBitrate)
             Log.i(TAG, "asking for Wi-Fi, $wifiBitrate bit/s")
@@ -220,6 +223,7 @@ class GlassesCamera(
                     while (stream.state.value != StreamState.STREAMING) {
                         if (index.getInt(lifecycle) > 0) {
                             usual.forEach(::set)
+                            real = null
                             set("bitRate", bitrate)
                             bluetoothUntil = SystemClock.elapsedRealtime() + WIFI_AGAIN_MS
                             Log.w(TAG, "no Wi-Fi link, Bluetooth with $bitrate bit/s")

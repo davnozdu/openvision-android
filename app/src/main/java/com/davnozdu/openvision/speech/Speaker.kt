@@ -25,6 +25,7 @@ import kotlin.math.sin
 class Speaker(scope: CoroutineScope, models: SpeechModels) {
     var voice = 4
     var speed = 1f
+    val loudness = Loudness()
 
     private class Phrase(val generation: Int, val text: String?, val pcm: ShortArray? = null)
 
@@ -47,7 +48,7 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
     private fun build(headset: AudioDeviceInfo?) = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             // On a Bluetooth call channel only «communication» sound reaches the glasses.
-            .setUsage(if (headset != null) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT).build())
+            .setUsage(if (headset != null) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA).build())
         .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(NativeTts.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
         .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build().apply { if (headset != null) preferredDevice = headset }
@@ -59,7 +60,7 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
                 for (phrase in texts) {
                     val pcm = if (phrase.generation != generation.get()) ShortArray(0) else phrase.pcm ?: try {
                         val tts = engine ?: NativeTts(models.tts, 2).also { engine = it }
-                        tts.synthesize(phrase.text!!, voice, speed)
+                        loudness.apply(tts.synthesize(phrase.text!!, voice, speed))
                     } catch (e: IllegalStateException) { Log.e(TAG, "synthesis failed", e); ShortArray(0) }
                     sounds.send(Phrase(phrase.generation, null, pcm))
                 }

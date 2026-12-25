@@ -45,6 +45,10 @@ class Settings(context: Context) {
     var cameraApps: Set<String>
         get() = if (cameraFile.exists()) cameraFile.readLines().filter { it.isNotBlank() }.toSet() else CAMERA_APPS.first().second.toSet()
         set(v) = cameraFile.writeText(v.joinToString("\n", postfix = "\n"))
+    /** Recordings in 1080×1920 at 24 frames instead of 720×1280 at 30. */
+    var sharpVideo by flag("sharp_video", false)
+    /** How the sound of other apps is shaped while it plays in the glasses, see [SoundService]. */
+    var sound by text("sound", "off")
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)

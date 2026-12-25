@@ -18,13 +18,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.davnozdu.openvision.camera.GlassesCamera
-import com.davnozdu.openvision.camera.Photo
 import com.davnozdu.openvision.camera.PhoneCamera
+import com.davnozdu.openvision.camera.Photo
 import com.davnozdu.openvision.speech.AudioRoute
 import com.davnozdu.openvision.speech.Listener
+import com.davnozdu.openvision.speech.SoundFocus
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.speech.SpeechModels
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -44,6 +49,7 @@ class AssistantService : LifecycleService() {
     private val changing = Mutex()
     private var ready: Pair<SpeechModels, Settings>? = null
     private var buttons: MediaSession? = null
+    private val focus by lazy { SoundFocus(this) }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -89,7 +95,7 @@ class AssistantService : LifecycleService() {
             val voice = Speaker(lifecycleScope, models).also { speaker = it }
             voice.voice = settings.voice
             voice.speed = settings.speedPercent / 100f
-            val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope) else PhoneCamera(this@AssistantService, this@AssistantService)
+            val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope, large = settings.sharpVideo) else PhoneCamera(this@AssistantService, this@AssistantService)
             val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { allLanguages = it; listener?.translate(it) }, ::microphone).also { assistant = it }
             // A tap on the touchpad arrives as the headset's play/pause button.
             buttons = MediaSession(this@AssistantService, "buttons").apply {
@@ -102,6 +108,12 @@ class AssistantService : LifecycleService() {
                 isActive = true
             }
             ready = models to settings
+            launch {
+                Assistant.state.map { it.stage == Stage.LISTENING || it.stage == Stage.THINKING || it.stage == Stage.SPEAKING }.distinctUntilChanged().collectLatest { talking ->
+                    // Music comes back once the call channel is closed: before that it would sound like a telephone.
+                    if (talking) focus.take() else { delay(800); focus.give() }
+                }
+            }
             brain.start()
             if (settings.alwaysListen) microphone(true)
             if (listenAtOnce) brain.tap()
@@ -152,6 +164,7 @@ class AssistantService : LifecycleService() {
 
     override fun onDestroy() {
         buttons?.release()
+        focus.give()
         assistant?.close()
         speaker?.close()
         listener?.stop()
