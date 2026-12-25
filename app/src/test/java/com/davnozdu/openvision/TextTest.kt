@@ -218,6 +218,11 @@ class TextTest {
         for (t in listOf("Сделай фото", "Сделай снимок на память", "Сфотографируй это", "Как сделать фото")) assertEquals(t, false, LocalCommand.look(t))
     }
 
+    @Test fun theLastPictureIsKnown() {
+        for (t in listOf("Что на последнем снимке?", "Посмотри последний снимок из галереи", "Переведи текст с последнего фото", "Опиши последнюю фотографию")) assertEquals(t, true, LocalCommand.last(t))
+        for (t in listOf("Сделай снимок", "Последние новости", "Какой последний фильм Нолана", "Последний фотоаппарат Canon")) assertEquals(t, false, LocalCommand.last(t))
+    }
+
     @Test fun orderIsKnownByItsFirstWord() {
         assertEquals("сделай фото", Order.of("Команда, сделай фото"))
         assertEquals("Включи фонарик.", Order.of("Рая, команда. Включи фонарик."))

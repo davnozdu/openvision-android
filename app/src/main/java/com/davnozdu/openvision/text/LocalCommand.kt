@@ -62,6 +62,11 @@ sealed interface LocalCommand {
         /** «Сделай снимок и скажи, что это»: the picture is wanted at once, for the answer. */
         fun look(phrase: String) = look.containsMatchIn(ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" "))
 
+        private val last = Regex("(?:^| )последн[а-я]+ (?:снимок|снимк[а-я]+|фото|фотк[а-я]+|фотографи[а-я]+|кадр[а-я]*)(?: |$)")
+
+        /** «Что на последнем снимке?»: about the picture that is in the gallery already. */
+        fun last(phrase: String) = last.containsMatchIn(ModelAnswer.plain(phrase))
+
         private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
 
         fun of(utterance: String): LocalCommand? {

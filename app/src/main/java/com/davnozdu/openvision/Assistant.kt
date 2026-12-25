@@ -87,6 +87,8 @@ class Assistant(
     private var ordered = false
     /** Only the word itself was said, the rest is still to come: until when it is waited for. */
     private var orderUntil = 0L
+    /** The photo that is on its way from the glasses. */
+    private var shooting: Job? = null
     /** «Сделай…» before a pause, see [Scrap]. */
     private var begun = ""
     private var startedAt = System.currentTimeMillis()
@@ -338,6 +340,8 @@ class Assistant(
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
             null -> Unit
         }
+        // About a picture: only the AI can see.
+        if (LocalCommand.last(text) || LocalCommand.look(text)) { perform(text, Understood()); return }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
         val at = SystemClock.elapsedRealtime()
         val lessons = Lessons.items.value.orEmpty()
@@ -476,7 +480,7 @@ class Assistant(
     /** Nobody waits for the picture: it comes into the gallery by itself, and only a failure is told. */
     private fun shootAside(eye: CameraSource, fine: Boolean) {
         cameraIdle?.cancel()
-        scope.launch {
+        shooting = scope.launch {
             val trouble = try {
                 val photo = shoot(eye, true, ASIDE_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
@@ -500,6 +504,12 @@ class Assistant(
         Log.w(TAG, "no photo in time")
         if (recorder == null) eye.close()
         throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
+    }
+
+    /** The newest picture from the glasses; one that is still on its way is waited for. */
+    private suspend fun last(): Photo {
+        withTimeoutOrNull(PHOTO_MS) { shooting?.join() }
+        return withContext(Dispatchers.IO) { Photo.last(context) } ?: throw CameraException("Снимков с очков в галерее пока нет")
     }
 
     /** Taken before the AI is asked, which would otherwise ask for it and be asked again. */
@@ -671,7 +681,7 @@ class Assistant(
         try {
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
-        val shown = picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.look(question)) seen(question) else null
+        val shown = picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else if (LocalCommand.look(question)) seen(question) else null
         picture = null
         if (shown != null) keep(shown, false)
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)

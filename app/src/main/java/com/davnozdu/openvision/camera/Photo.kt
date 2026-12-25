@@ -1,5 +1,6 @@
 package com.davnozdu.openvision.camera
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -68,6 +69,13 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
         /** For small print: menus, documents, price tags. */
         private const val DETAILED_SIDE = 2560
         fun of(bytes: ByteArray, mime: String) = Photo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), bytes, mime)
+        /** The newest picture from the glasses, ours or taken with their button; nothing else in the gallery is looked at. */
+        fun last(context: Context): Photo? {
+            val images = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            return context.contentResolver.query(images, arrayOf(MediaStore.Images.Media._ID), "${MediaStore.Images.Media.RELATIVE_PATH} IN (?, ?)",
+                arrayOf(Environment.DIRECTORY_PICTURES + "/Очки/", Environment.DIRECTORY_DOWNLOADS + "/Meta AI/"), "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC")
+                ?.use { if (it.moveToFirst()) of(context, ContentUris.withAppendedId(images, it.getLong(0))) else null }
+        }
         fun of(context: Context, uri: Uri) = Photo(ImageDecoder.createSource(context.contentResolver, uri), null, "")
     }
 }
