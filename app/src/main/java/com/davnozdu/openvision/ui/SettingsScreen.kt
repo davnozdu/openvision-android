@@ -48,7 +48,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
 import com.davnozdu.openvision.BuildConfig
+import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.llm.LlmClient
@@ -200,6 +203,23 @@ private fun Talk(settings: Settings) {
         Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
         Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
     }
+    val context = LocalContext.current
+    var callee by remember { mutableStateOf(Callee.of(settings)) }
+    Title("Касание очков вызывает")
+    Card {
+        Callee.entries.forEachIndexed { i, c ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().selectable(callee == c, role = Role.RadioButton) {
+                callee = c; settings.callee = c.id
+                if (c != Callee.OCHKI && !android.provider.Settings.canDrawOverlays(context))
+                    context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+            }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(c.title)
+                if (callee == c) Icon(Icons.Check, null, tint = Palette.Accent)
+            }
+        }
+    }
+    Note("Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Очкам» показываться поверх других приложений.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
     Card {
         Column(Modifier.padding(16.dp)) {
