@@ -2,7 +2,6 @@ package com.davnozdu.openvision
 
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -11,11 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
 import android.media.ToneGenerator
 import android.os.Handler
 import android.os.Looper
@@ -23,21 +19,18 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.Executors
 
-/** Calls the phone's assistant the way a headset's button does. Gemini listens to nobody but the system, and the system opens it
- * over the lock screen too; but the microphone would then be the phone's, so the glasses' one is held open while it listens.
- * Not longer: the glasses take an open microphone for a phone call, send no taps then and play the answer in a call's quality. */
+/** Calls the phone's assistant the way a headset's button does: Gemini listens to nobody but the system, and the system opens it
+ * over the lock screen too. Gemini opens the glasses' microphone by itself, silently. A second request of ours only shuts it. */
 class HeadsetCall(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    /** Opening the microphone takes a quarter of a second: not in the way of the call. */
-    private val route = Executors.newSingleThreadExecutor()
-    @Volatile private var silence: AudioTrack? = null
+    private val files = Executors.newSingleThreadExecutor()
     @Volatile private var headset: BluetoothHeadset? = null
-    private var asked: BluetoothDevice? = null
-    private var holding = false
     private var began = 0L
     private var lastSound = 0L
     private var listened = false
@@ -52,6 +45,7 @@ class HeadsetCall(private val context: Context) {
         private set
 
     init {
+        tell("light") // The file must exist before the module can wait for it.
         context.getSystemService(BluetoothManager::class.java)?.adapter?.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
             override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) { headset = proxy as BluetoothHeadset }
             override fun onServiceDisconnected(profile: Int) { headset = null }
@@ -76,7 +70,6 @@ class HeadsetCall(private val context: Context) {
         dark = dark || !awake
         began = SystemClock.elapsedRealtime(); lastSound = began
         if (awake && !context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) open() else hold()
-        microphone(true)
         // Gemini turns the display on as it opens; when exactly is not known.
         if (dark) for (after in DARK_MS) main.postDelayed({ if (active && dark) tell("dark") }, after)
         main.removeCallbacks(watch); main.postDelayed(watch, STEP_MS)
@@ -122,14 +115,13 @@ class HeadsetCall(private val context: Context) {
             if (listening || answering) lastSound = now
             if (listening) {
                 listened = true; answered = false
-                if (!holding) microphone(true)
-                @Suppress("DEPRECATION")
-                if (!cued && audio.isBluetoothScoOn) {
+                if (!cued && glassesHear()) {
                     cued = true
-                    tone(AudioManager.STREAM_VOICE_CALL, ToneGenerator.TONE_PROP_BEEP, 100) // Now it hears you.
+                    tone(AudioManager.STREAM_MUSIC, ToneGenerator.TONE_PROP_BEEP, 100) // Now it hears you.
                     Log.i(TAG, "hears after ${now - began} ms")
                 }
-            } else if (listened && holding) { microphone(false); tickAt = now + 800 }
+                tickAt = now + 1000
+            }
             // It heard the question and thinks: silence would leave you guessing.
             if (listened && !listening && !answering && !answered && now >= tickAt) {
                 tickAt = now + 2500
@@ -145,7 +137,6 @@ class HeadsetCall(private val context: Context) {
         if (!active) return
         active = false
         main.removeCallbacks(watch)
-        microphone(false)
         context.unregisterReceiver(screen)
         if (dark) { dark = false; tell("sleep") }
         Log.i(TAG, "over after ${SystemClock.elapsedRealtime() - began} ms")
@@ -153,44 +144,12 @@ class HeadsetCall(private val context: Context) {
 
     fun close() {
         finish()
-        route.execute { headset?.let { context.getSystemService(BluetoothManager::class.java).adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }; headset = null }
-        route.shutdown()
-    }
-
-    private fun microphone(on: Boolean) {
-        holding = on
-        route.execute {
-            try {
-                if (on && silence == null) {
-                    asked = ask()
-                    val glasses = audio.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
-                    if (glasses == null || !audio.setCommunicationDevice(glasses)) { Log.w(TAG, "no microphone of the glasses"); answer() }
-                    else silence = silence()
-                } else if (!on && silence != null) {
-                    silence?.release(); silence = null
-                    audio.clearCommunicationDevice()
-                    answer()
-                    Log.i(TAG, "microphone let go")
-                }
-            } catch (e: RuntimeException) { Log.w(TAG, "microphone", e) }
-        }
-    }
-
-    /** Android opens a headset's microphone for an app as a feigned phone call, and the glasses sound its beginning and its end.
-     * Opened beforehand as a voice request it is silent, and Android then takes it as it is. */
-    @SuppressLint("MissingPermission")
-    private fun ask(): BluetoothDevice? {
-        val phone = headset ?: return null
-        val glasses = phone.connectedDevices.firstOrNull { it.name?.contains("Meta", ignoreCase = true) == true } ?: return null
-        if (!phone.startVoiceRecognition(glasses)) { Log.i(TAG, "no voice request, as a call"); return null }
-        val began = SystemClock.elapsedRealtime()
-        while (!phone.isAudioConnected(glasses) && SystemClock.elapsedRealtime() - began < 1500) SystemClock.sleep(20)
-        Log.i(TAG, "voice request after ${SystemClock.elapsedRealtime() - began} ms")
-        return glasses
+        files.execute { headset?.let { context.getSystemService(BluetoothManager::class.java).adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }; headset = null }
+        files.shutdown()
     }
 
     @SuppressLint("MissingPermission")
-    private fun answer() { asked?.let { headset?.stopVoiceRecognition(it) }; asked = null }
+    private fun glassesHear() = headset?.let { phone -> phone.connectedDevices.any { it.name?.contains("Meta", ignoreCase = true) == true && phone.isAudioConnected(it) } } == true
 
     private fun tone(stream: Int, kind: Int, ms: Int) {
         try {
@@ -200,21 +159,8 @@ class HeadsetCall(private val context: Context) {
         } catch (e: RuntimeException) { Log.w(TAG, "no tone", e) }
     }
 
-    /** Only the root module may turn off the display of a phone that is awake: its service.sh reads these lines. */
-    private fun tell(word: String) { Log.i("OchkiScreen", word) }
-
-    /** Android takes the microphone back after a few seconds from an app that neither plays nor records. */
-    private fun silence(): AudioTrack {
-        val rate = 16000
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(rate * 2).build()
-        track.write(ShortArray(rate), 0, rate)
-        track.setLoopPoints(0, rate, -1)
-        track.play()
-        return track
-    }
+    /** Only the root module may turn off the display of a phone that is awake: its service.sh waits for this file. */
+    private fun tell(word: String) = files.execute { try { File(context.filesDir, "screen").writeText(word) } catch (e: IOException) { Log.w(TAG, "display", e) } }
 
     private companion object {
         const val TAG = "HeadsetCall"; const val GEMINI = "com.google.android.googlequicksearchbox"

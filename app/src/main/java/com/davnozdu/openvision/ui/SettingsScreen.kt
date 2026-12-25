@@ -202,7 +202,7 @@ private fun Sound(settings: Settings) {
 private fun Gestures(settings: Settings) {
     val context = LocalContext.current
     if (!GestureService.allowed(context)) Note("Жестам нужно разрешение. Его выдаёт модуль «Очки: камера для ИИ» после перезагрузки или компьютер: adb shell pm grant com.davnozdu.openvision android.permission.SET_MEDIA_KEY_LISTENER")
-    @Composable fun choice(title: String, now: String, save: (String) -> Unit) {
+    @Composable fun choice(title: String, now: String, usual: String = Callee.PLAYER.title, save: (String) -> Unit) {
         var chosen by remember { mutableStateOf(Callee.of(now)) }
         Title(title)
         Card {
@@ -213,7 +213,7 @@ private fun Gestures(settings: Settings) {
                     if (c != Callee.PLAYER && !android.provider.Settings.canDrawOverlays(context))
                         context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
                 }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Text(c.title)
+                    Text(if (c == Callee.PLAYER) usual else c.title)
                     if (chosen == c) Icon(Icons.Check, null, tint = Palette.Accent)
                 }
             }
@@ -221,6 +221,7 @@ private fun Gestures(settings: Settings) {
     }
     choice("Три касания дужки", settings.threeTaps) { settings.threeTaps = it }
     choice("Два касания дужки", settings.twoTaps) { settings.twoTaps = it }
+    choice("Фраза «Hey Meta»", settings.heyMeta, "Meta AI, как обычно") { settings.heyMeta = it }
     Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Очкам» показываться поверх других приложений.")
 }
 

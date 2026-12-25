@@ -3,8 +3,10 @@ package com.davnozdu.openvision
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceCallback
@@ -37,6 +39,13 @@ class GestureService : LifecycleService() {
     private var onceAt = 0L
     private var oncePlayed = false
     private var passUntil = 0L
+    private val phrase = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val callee = Callee.of(Settings(context).heyMeta)
+            Log.i(TAG, "Hey Meta: ${callee.id}")
+            if (callee != Callee.PLAYER && !headset.active) call(callee, 0)
+        }
+    }
     private val devices = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = look()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = look()
@@ -49,7 +58,12 @@ class GestureService : LifecycleService() {
         try {
             ServiceCompat.startForeground(this, 5, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
-        if (!started) { started = true; audio.registerAudioDeviceCallback(devices, null) } else look()
+        if (!started) {
+            started = true
+            // Only the system and root may say it.
+            ContextCompat.registerReceiver(this, phrase, IntentFilter(HEY_META), Manifest.permission.DUMP, null, ContextCompat.RECEIVER_EXPORTED)
+            audio.registerAudioDeviceCallback(devices, null)
+        } else look()
         return START_STICKY
     }
 
@@ -113,7 +127,7 @@ class GestureService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        if (started) audio.unregisterAudioDeviceCallback(devices)
+        if (started) { audio.unregisterAudioDeviceCallback(devices); unregisterReceiver(phrase) }
         if (listening) listen(false)
         headset.close()
         super.onDestroy()
@@ -121,6 +135,7 @@ class GestureService : LifecycleService() {
 
     companion object {
         private const val TAG = "GestureService"
+        private const val HEY_META = "com.davnozdu.openvision.HEY_META"
         private const val SLOW_MS = 1500L
         private val ONCE = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
 
@@ -130,7 +145,7 @@ class GestureService : LifecycleService() {
         fun refresh(context: Context) {
             val settings = Settings(context)
             val intent = Intent(context, GestureService::class.java)
-            val wanted = Callee.of(settings.twoTaps) != Callee.PLAYER || Callee.of(settings.threeTaps) != Callee.PLAYER
+            val wanted = Callee.of(settings.twoTaps) != Callee.PLAYER || Callee.of(settings.threeTaps) != Callee.PLAYER || Callee.of(settings.heyMeta) != Callee.PLAYER
             if (!wanted || !allowed(context) || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) { context.stopService(intent); return }
             try { ContextCompat.startForegroundService(context, intent) } catch (e: RuntimeException) { Log.w(TAG, "not now", e) }
         }
