@@ -25,6 +25,8 @@ screen() {
     done
 }
 
+grant() { for p in "$@"; do pm grant $APP android.permission.$p; done; }
+
 # Android lets the microphone be opened from a pocket only by a service that the system started, not by one the app did.
 call() {
     file=/data/data/$APP/files/call
@@ -32,6 +34,11 @@ call() {
         [ -f $file ] && inotifyd - $file:w 2>/dev/null | while read -r _; do
             case "$(cat $file)" in
                 listen) am start-foreground-service --user 0 -n $APP/.AssistantService --ez listen true ;;
+                # What the owner turned on in the app, «Доступ к телефону».
+                access-phone) grant READ_CONTACTS CALL_PHONE READ_SMS READ_CALL_LOG ;;
+                access-calendar) grant READ_CALENDAR WRITE_CALENDAR ;;
+                access-place) grant ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION ;;
+                access-notifications) cmd notification allow_listener $APP/$APP.tools.NotificationReader ;;
                 stay) am start-foreground-service --user 0 -n $APP/.AssistantService ;;
             esac >/dev/null 2>&1
         done

@@ -223,7 +223,8 @@ class AssistantService : LifecycleService() {
         }
         /** The module can wait only for a file that exists. */
         fun prepare(context: Context) { if (!File(context.filesDir, "call").exists()) word(context, "none") }
-        private fun word(context: Context, word: String) {
+        /** A word to the root module, see service.sh. */
+        fun word(context: Context, word: String) {
             try { File(context.filesDir, "call").writeText(word) } catch (e: IOException) { Log.w("AssistantService", "no word to the module", e) }
         }
         fun call(context: Context) { context.startService(intent(context, CALL)) }

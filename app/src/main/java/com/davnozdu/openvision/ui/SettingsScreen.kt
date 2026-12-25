@@ -2,6 +2,8 @@ package com.davnozdu.openvision.ui
 
 import kotlinx.coroutines.Job
 import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -38,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import android.content.Intent
 import android.net.Uri
 import com.davnozdu.openvision.BuildConfig
+import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.GestureService
 import com.davnozdu.openvision.Settings
@@ -62,12 +66,14 @@ import com.davnozdu.openvision.SoundService
 import com.davnozdu.openvision.Updates
 import com.davnozdu.openvision.llm.ChatGptPlan
 import com.davnozdu.openvision.speech.NativeTts
+import com.davnozdu.openvision.tools.Access
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -87,6 +93,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.SOUND -> Sound(settings)
                 Page.GESTURES -> Gestures(settings)
                 Page.VOICE -> Voice(settings)
+                Page.PHONE -> PhoneAccess(settings)
                 Page.SEARCH -> {
                     if (settings.providerId == "chatgpt") Note("Сейчас отвечает ChatGPT по подписке: он ищет в интернете сам, ключ не нужен. Ключ пригодится для других ИИ.")
                     Note("Для новостей, погоды, цен и отзывов нужен ключ Exa (exa.ai) или Tavily (tavily.com). Оба дают бесплатные запросы, какой это ключ, приложение поймёт само. Без ключа помощник находит только справочные факты.")
@@ -110,6 +117,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
         Divider()
         Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
+        Divider()
+        Item(Icons.Note, "Доступ к телефону", Access.entries.count(settings::allows).let { if (it == 0) "Выключен" else "$it из ${Access.entries.size}" }) { open(Page.PHONE) }
         Divider()
         Item(Icons.Person, "О вас", if (settings.about.isBlank()) "" else "Заполнено") { open(Page.ABOUT_ME) }
     }
@@ -272,6 +281,39 @@ private fun Gestures(settings: Settings) {
     choice("Два касания дужки", settings.twoTaps) { settings.twoTaps = it }
     choice("Фраза «Hey Meta»", settings.heyMeta, "Meta AI, как обычно") { settings.heyMeta = it }
     Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Рае» показываться поверх других приложений.")
+}
+
+@Composable
+private fun PhoneAccess(settings: Settings) {
+    val context = LocalContext.current
+    val granted = remember { mutableStateMapOf<Access, Boolean>().apply { Access.entries.forEach { put(it, it.granted(context)) } } }
+    fun look() = Access.entries.forEach { granted[it] = it.granted(context) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { look() }
+    val page = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { look() }
+    val scope = rememberCoroutineScope()
+    Note("Что «Рая» может узнать на телефоне и сделать по вашей просьбе. Включайте только нужное.")
+    for (access in Access.entries) {
+        var on by remember { mutableStateOf(settings.allows(access)) }
+        Card {
+            Toggle(access.title, on) {
+                on = it
+                settings.allow(access, it)
+                if (it && granted[access] != true) scope.launch {
+                    // The root module gives the access itself; without it Android asks.
+                    AssistantService.word(context, access.word)
+                    delay(2000)
+                    look()
+                    if (granted[access] == true) return@launch
+                    if (access.permissions.isNotEmpty()) ask.launch(access.permissions.toTypedArray())
+                    else page.launch(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, Access.listener(context).flattenToString()))
+                }
+            }
+        }
+        Note(if (on && granted[access] != true) "Android ещё не дал этот доступ. Выключите и включите снова." else access.about)
+    }
+    Note("«Рая» звонит сразу, если вы назвали контакт точно. Если подходят несколько номеров, она переспросит.")
+    Note("То, что «Рая» нашла по вашему вопросу, уходит в ИИ, который отвечает: иначе он не сможет об этом рассказать. Коды и пароли из сообщений приложение старается скрыть.")
 }
 
 @Composable

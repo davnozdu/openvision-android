@@ -1,8 +1,11 @@
 package com.davnozdu.openvision
 
+import com.davnozdu.openvision.tools.Device
+import com.davnozdu.openvision.tools.Phone
 import com.davnozdu.openvision.tools.Reminders
 import com.davnozdu.openvision.tools.Tools
 import com.davnozdu.openvision.tools.WebSearch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,6 +33,34 @@ class ToolsTest {
         assertEquals("Ничего не найдено", WebSearch.found(JSONObject("""{"answer":null,"results":[]}""")))
         assertEquals("Столица", WebSearch.reference(JSONObject("""{"Answer":{"id":"x"},"AbstractText":"Столица"}""")))
         assertNull(WebSearch.reference(JSONObject("""{"Answer":"","RelatedTopics":[]}""")))
+    }
+
+    @Test fun callsOnlyAfterConsent() {
+        assertEquals(4, JSONArray(Phone.LIST).length())
+        assertEquals(5, JSONArray(Device.LIST).length())
+        for (t in listOf("Да", "Да, звони.", "Ага, давай")) assertEquals(t, true, Phone.agrees(t))
+        for (t in listOf("Нет", "Не звони", "Да нет, не надо", "А какая завтра погода?", "Да, но другому")) assertEquals(t, false, Phone.agrees(t))
+        assertEquals("+420123456789", Phone.number("+420 123-456-789"))
+        assertNull(Phone.number("*21*123456789#"))
+    }
+
+    @Test fun namedOutright() {
+        assertEquals(true, Phone.asksToCall("Позвони маме"))
+        assertEquals(false, Phone.asksToCall("Прочитай новые сообщения"))
+        assertEquals(false, Phone.asksToCall("Не звони маме"))
+        val mum = Phone.words("Позвони маме")
+        assertEquals(true, Phone.names("Мама", mum))
+        assertEquals(false, Phone.names("Мама Чехия", mum))
+        assertEquals(false, Phone.names("Мария", mum))
+        assertEquals(true, Phone.names("Мама Чехия", Phone.words("позвони мама Чехия")))
+        assertEquals(true, Phone.names("Аня", Phone.words("набери Аню")))
+        assertEquals(false, Phone.names("Александр", Phone.words("позвони Алексею")))
+    }
+
+    @Test fun codesStayOnThePhone() {
+        assertEquals("Ваш код: [скрыто]. Никому не сообщайте", Phone.withoutCodes("Ваш код: 482913. Никому не сообщайте"))
+        assertEquals(false, "482913" in Phone.withoutCodes("G-482913 is your Google verification code"))
+        assertEquals("Буду в 18:30, дом 12", Phone.withoutCodes("Буду в 18:30, дом 12"))
     }
 
     @Test fun toolListIsValid() = assertEquals(7, Tools.LIST.length())

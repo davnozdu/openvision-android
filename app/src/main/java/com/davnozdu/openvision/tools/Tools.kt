@@ -13,6 +13,16 @@ import java.time.format.DateTimeFormatter
 
 /** What the model can do besides looking. Every call answers with words for the model. */
 class Tools(private val context: Context, private val settings: Settings) {
+    val phone = Phone(context, settings)
+    private val device = Device(context, settings)
+    /** The model is not told about what its owner has not allowed. */
+    fun list(): JSONArray {
+        val all = JSONArray(LIST.toString())
+        if (phone.on) JSONArray(Phone.LIST).let { for (i in 0 until it.length()) all.put(it.get(i)) }
+        device.list().forEach(all::put)
+        return all
+    }
+
     suspend fun run(name: String, args: JSONObject): String = when (name) {
         "web_search" -> WebSearch.search(args.optString("query"), settings.searchKey)
         "set_reminder" -> remind(args)
@@ -24,6 +34,8 @@ class Tools(private val context: Context, private val settings: Settings) {
             else { Notes.save(context, Note(System.currentTimeMillis(), args.optString("title").trim().ifEmpty { text.take(60) }, text)); "Записано" }
         }
         "find_notes" -> find(args.optString("query"))
+        "find_contact", "call", "read_sms", "recent_calls" -> phone.run(name, args)
+        "read_calendar", "add_event", "read_notifications", "where_am_i", "battery" -> device.run(name, args)
         else -> "Нет такого инструмента"
     }
 

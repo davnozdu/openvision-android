@@ -213,6 +213,17 @@ class Assistant(
         }
     }
 
+    /** The glasses' microphone must be free before the call takes it. */
+    private fun dial(number: String) {
+        scope.launch {
+            finish()
+            microphone(false)
+            state.update { it.copy(stage = Stage.WAITING, live = "") }
+            delay(700)
+            try { tools.phone.place(number) } catch (e: RuntimeException) { Log.w(TAG, "not dialled", e); speak("Позвонить не получилось.") }
+        }
+    }
+
     private fun handle(text: String) {
         when (AssistantName.of(text)) {
             AssistantName.GEMINI -> { hand(Callee.GEMINI); return }
@@ -380,6 +391,7 @@ class Assistant(
 
     private suspend fun converse(question: String, onText: (String) -> Unit) {
         if (noKey()) return
+        tools.phone.heard(question)
         val llm = settings.client()
         val turn = mutableListOf<JSONObject>()
         val shown = picture ?: if (state.value.cameraOn) camera.capture() else null
@@ -387,7 +399,7 @@ class Assistant(
         turn += if (shown != null) image(question, shown) else LlmClient.message("user", question)
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + turn
-            val reply = llm.reply(messages, Tools.LIST.takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
+            val reply = llm.reply(messages, tools.list().takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
             turn += reply.message()
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
@@ -404,6 +416,13 @@ class Assistant(
                         else "Снимок сделан"
                     }
                 } catch (e: IOException) { "Не получилось: ${e.message}" }
+                if (call.name == "call") tools.phone.takeCall()?.let { number ->
+                    // The talk ends here: the call needs the glasses for itself.
+                    history += LlmClient.message("user", question)
+                    history += LlmClient.message("assistant", "Звонок начат.")
+                    dial(number)
+                    return
+                }
                 turn += JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", result)
             }
             photo?.let { turn += image("Снимок с камеры:", it, detailed) }
@@ -470,7 +489,8 @@ class Assistant(
 Видео ты сам не включаешь: для него пользователь говорит «начни запись» и «останови запись».
 О свежем и о том, в чём не уверен (погода, новости, цены, часы работы, отзывы), ищи через web_search и отвечай только по найденному.
 Просят напомнить, засечь время, записать или запомнить: вызывай инструмент, а не обещай на словах.
-Если на снимке чего-то не разобрать, так и скажи, не выдумывай.
+Календарь, уведомления, SMS, звонки и место узнавай через инструменты, если они есть. Нет нужного: скажи, что доступ включают в настройках «Раи», раздел «Доступ к телефону». Отправлять сообщения не умеешь.
+${if (tools.phone.on) "Просят позвонить: сразу найди номер и вызови call, ничего не говоря перед этим. Спрашивай согласие, только если этого попросит call.\n" else ""}Если на снимке чего-то не разобрать, так и скажи, не выдумывай.
 Сейчас $now.$about"""
     }
 
