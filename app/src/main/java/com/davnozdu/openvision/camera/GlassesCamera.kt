@@ -133,10 +133,11 @@ class GlassesCamera(
         close()
     }
 
-    /** A separate photo, at once and over Bluetooth: for Wi-Fi the glasses alone need three seconds, and only then would they take it.
+    /** A separate photo. In full size it is 1.4 MB: 48 seconds over Bluetooth, but 7 in all over Wi-Fi, though the shutter goes a second later.
+     * A [quick] one is small enough for Bluetooth.
      * It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
     override suspend fun captureBest(quick: Boolean, fine: Boolean): Photo {
-        val best = lock.withLock { if (recording != null) null else fullPhoto(fine || overWifi, if (quick) PhotoResolution.LARGE else photoSize) }
+        val best = lock.withLock { if (recording != null) null else fullPhoto(!quick && (fine || overWifi), if (quick) PhotoResolution.LARGE else photoSize) }
         return best ?: capture()
     }
 
@@ -211,7 +212,7 @@ class GlassesCamera(
                     if (!started) { ready.cancel(); null } else {
                         Log.i(TAG, "photo: connected in $connected ms, asked for after ${ms()} ms")
                         // Somebody waits for a large one over Bluetooth, so it is lighter; a photo for the gallery comes in the background.
-                        val wanted = if (!large) (if (smaller == photoSize) photoQuality else PhotoQuality.MEDIUM) else if (fast) PhotoQuality.HIGH else PhotoQuality.LOW
+                        val wanted = if (!large) (if (smaller == photoSize) photoQuality else PhotoQuality.MEDIUM) else PhotoQuality.HIGH
                         val size = if (large) PhotoResolution.FULL else smaller
                         val usual = !denoise && straighten
                         if (usual || !PhotoTuning.capture(photo, size, wanted, denoise, straighten)) photo.capturePhoto(size, wanted)
@@ -395,8 +396,8 @@ class GlassesCamera(
         /** What Bluetooth carries in the background. */
         @Volatile var photoSize = PhotoResolution.FULL
         @Volatile var photoQuality = PhotoQuality.HIGH
-        /** The largest photo over Wi-Fi, for measuring only: it takes 7 to 9 seconds. */
-        @Volatile var overWifi = false
+        /** Without Wi-Fi it still comes over Bluetooth, slowly. */
+        @Volatile var overWifi = true
         /** Another size of the picture, for measuring from the computer. */
         @Volatile var size: Pair<Int, Int>? = null
         /** Another number of frames, for measuring too. */
