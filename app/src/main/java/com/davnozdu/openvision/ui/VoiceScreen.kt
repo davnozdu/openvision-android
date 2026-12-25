@@ -99,8 +99,8 @@ private fun hint(state: AssistantState, settings: Settings): String {
         state.live.isNotEmpty() -> state.live
         state.meeting -> "Скажите «Закончи конспект», когда закончите"
         state.stage == Stage.OFF -> "Нажмите на сферу, чтобы включить помощника"
-        state.stage == Stage.WAITING -> "Скажите «$call» или нажмите на сферу"
-        state.stage == Stage.THINKING || state.stage == Stage.SPEAKING -> "Скажите «стоп», чтобы прервать"
+        state.stage == Stage.WAITING -> if (settings.alwaysListen) "Скажите «$call» или нажмите на сферу" else "Нажмите на очки или на сферу и спрашивайте"
+        state.stage == Stage.THINKING || state.stage == Stage.SPEAKING -> "Скажите «стоп» или нажмите, чтобы прервать"
         state.microphone.isNotEmpty() -> "Микрофон: ${state.microphone}"
         else -> ""
     }

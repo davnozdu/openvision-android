@@ -37,6 +37,8 @@ class Settings(context: Context) {
 
     var wakePhrases by text("wake", WakePhrase.DEFAULT)
     var wakeRequired by flag("wake_required", true)
+    /** Off: the microphone opens only at a tap. On: it is always open for the wake phrase, at the cost of both batteries. */
+    var alwaysListen by flag("always_listen", false)
     var glassesMic by flag("glasses_mic", true)
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)

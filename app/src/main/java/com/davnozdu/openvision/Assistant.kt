@@ -45,7 +45,7 @@ data class AssistantState(
 class Assistant(
     private val context: Context, private val scope: CoroutineScope, private val settings: Settings,
     private val camera: CameraSource, private val speaker: Speaker, private val forgetHeard: () -> Unit,
-    private val listenToAll: (Boolean) -> Unit,
+    private val listenToAll: (Boolean) -> Unit, private val microphone: (Boolean) -> Unit,
 ) {
     private val tools = Tools(context, settings)
     private var meeting: Note? = null
@@ -55,12 +55,16 @@ class Assistant(
     private var window: Job? = null
     private var cameraIdle: Job? = null
     private var picture: Photo? = null
+    private var asked = false
     private var startedAt = System.currentTimeMillis()
     @Volatile private var recorder: VideoRecorder? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
 
     fun start() { listenOrWait() }
+
+    /** The microphone has just opened after a tap: from now on words are heard. */
+    fun onMicrophone() { if (asked) { asked = false; speaker.chime(); keepListening() } }
 
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
@@ -87,7 +91,13 @@ class Assistant(
     }
 
     /** The button on the screen: listen right now, or be quiet. */
-    fun tap() { if (busy()) interrupt() else { speaker.chime(); keepListening() } }
+    fun tap() {
+        if (busy()) { interrupt(); return }
+        if (state.value.microphone.isNotEmpty()) { speaker.chime(); keepListening(); return }
+        // The tone comes once the microphone really hears, see [onMicrophone]; it closes again if it never does.
+        asked = true
+        keepListening()
+    }
 
     fun show(photo: Photo) {
         interrupt()
@@ -117,6 +127,7 @@ class Assistant(
             if (recorder != null) { say("Запись уже идёт."); return@run }
             cameraIdle?.cancel()
             val fresh = VideoRecorder(context)
+            fresh.onHeadsetNeeded = { scope.launch { if (recorder === fresh) microphone(true) } }
             recorder = fresh
             try {
                 camera.record(fresh) { scope.launch { if (recorder === fresh) speak(stopRecording()) } }
@@ -360,12 +371,20 @@ class Assistant(
     }
 
     private fun keepListening() {
+        microphone(true)
         state.update { it.copy(stage = Stage.LISTENING) }
         window?.cancel()
         window = scope.launch { delay(settings.followUpSeconds * 1000L); listenOrWait() }
     }
 
-    private fun listenOrWait() = state.update { it.copy(stage = if (settings.wakeRequired && !it.translating && !it.meeting) Stage.WAITING else Stage.LISTENING, live = "") }
+    private fun listenOrWait() {
+        val now = state.value
+        val open = settings.alwaysListen || now.translating || now.meeting || recorder?.needsHeadset == true
+        val waits = !now.translating && !now.meeting && (settings.wakeRequired || !settings.alwaysListen)
+        state.update { it.copy(stage = if (waits) Stage.WAITING else Stage.LISTENING, live = "") }
+        // An open microphone keeps the call channel of the glasses busy, which costs both batteries.
+        if (!open) microphone(false)
+    }
 
     private fun line(fromUser: Boolean, text: String) = state.update { it.copy(lines = (it.lines + Line(fromUser, text)).takeLast(100)) }
 

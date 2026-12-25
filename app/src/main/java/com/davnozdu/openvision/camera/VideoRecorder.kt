@@ -11,7 +11,9 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Log
+import java.io.File
 import java.io.IOException
+import java.io.Writer
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -21,7 +23,9 @@ import java.util.Locale
  * The video is stored as it comes, without re-encoding. A new file starts every [SEGMENT_US]: an MP4 is readable only
  * once it is finished, so a crash costs the last piece and not the whole walk. */
 class VideoRecorder(private val context: Context) {
-    private class Piece(val uri: Uri, val file: ParcelFileDescriptor, val muxer: MediaMuxer, val startUs: Long) {
+    /** [motion] lies in the app's own folder under the name of the video: «f» lines are frames (time in the file, on the camera's clock,
+     * of arrival), «g» lines are turns of the head (on the sensor's clock, of arrival, rad/s). The two clocks of the glasses differ. */
+    private class Piece(val uri: Uri, val file: ParcelFileDescriptor, val muxer: MediaMuxer, val startUs: Long, val motion: Writer?) {
         var video = -1
         var sound = -1
         var lastVideoUs = -1L
@@ -31,6 +35,9 @@ class VideoRecorder(private val context: Context) {
     private val info = MediaCodec.BufferInfo()
     /** 48 kHz straight from the glasses, or 16 kHz of the headset microphone. Changes only before the first file. */
     @Volatile var soundRate = HEADSET_RATE
+    val needsHeadset get() = soundRate == HEADSET_RATE
+    /** The glasses sent no sound of their own; called from the video's thread. */
+    var onHeadsetNeeded: () -> Unit = {}
     private var encoder: MediaCodec? = null
 
     private fun openEncoder() = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
@@ -69,6 +76,7 @@ class VideoRecorder(private val context: Context) {
                     Log.w(TAG, "no direct sound, taking the headset")
                     encoder?.release(); encoder = null
                     soundRate = HEADSET_RATE; soundUs = 0; openedUs = now()
+                    onHeadsetNeeded()
                     return
                 }
                 finishPiece()
@@ -78,8 +86,14 @@ class VideoRecorder(private val context: Context) {
             p.lastVideoUs = maxOf(time - p.startUs, p.lastVideoUs + 1)
             info.set(0, data.size, p.lastVideoUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
             p.muxer.writeSampleData(p.video, ByteBuffer.wrap(data), info)
+            p.note("f,${p.lastVideoUs},$ptsUs,${now()}\n")
         } catch (e: IOException) { fail(e) } catch (e: IllegalStateException) { fail(e) }
     }
+
+    @Synchronized fun motion(sensorUs: Long, x: Float, y: Float, z: Float) { piece?.note("g,$sensorUs,${now()},$x,$y,$z\n") }
+
+    /** Steadying is an extra: a failure here must not break the video. */
+    private fun Piece.note(line: String) { try { motion?.write(line) } catch (e: IOException) { Log.w(TAG, "motion not written", e) } }
 
     /** Sound at another rate than the chosen one is another microphone's and is left out. */
     @Synchronized fun sound(pcm: ShortArray, rate: Int) {
@@ -138,14 +152,16 @@ class VideoRecorder(private val context: Context) {
 
     private fun begin(config: ByteArray, width: Int, height: Int, startUs: Long): Piece {
         val resolver = context.contentResolver
+        val name = "ochki_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
         val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "ochki_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date()) + ".mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Очки")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }) ?: throw IOException("Галерея недоступна")
         val file = resolver.openFileDescriptor(uri, "rw") ?: throw IOException("Галерея недоступна")
-        val p = Piece(uri, file, MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), startUs)
+        val motion = try { context.getExternalFilesDir("motion")?.let { File(it, "$name.csv").bufferedWriter() } } catch (e: IOException) { Log.w(TAG, "no motion file", e); null }
+        val p = Piece(uri, file, MediaMuxer(file.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), startUs, motion)
         p.video = p.muxer.addTrack(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height).apply {
             setByteBuffer("csd-0", ByteBuffer.wrap(config))
         })
@@ -160,6 +176,7 @@ class VideoRecorder(private val context: Context) {
         val good = runCatching { p.muxer.stop() }.onFailure { Log.e(TAG, "file not finished", it) }.isSuccess
         p.muxer.release()
         p.file.close()
+        runCatching { p.motion?.close() }
         if (good) {
             context.contentResolver.update(p.uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             saved++

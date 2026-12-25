@@ -22,7 +22,7 @@ import kotlin.math.sin
 
 /** Speaks phrases one after another; the next one is synthesized while the current one sounds. */
 @OptIn(ExperimentalCoroutinesApi::class)
-class Speaker(scope: CoroutineScope, models: SpeechModels, headset: AudioDeviceInfo?) {
+class Speaker(scope: CoroutineScope, models: SpeechModels) {
     var voice = 4
     var speed = 1f
 
@@ -32,16 +32,27 @@ class Speaker(scope: CoroutineScope, models: SpeechModels, headset: AudioDeviceI
     private val waiting = MutableStateFlow(0)
     private val texts = Channel<Phrase>(Channel.UNLIMITED)
     private val sounds = Channel<Phrase>(2)
-    private val track = AudioTrack.Builder()
+    /** The headset whose microphone is open; without one the voice goes the way of music, which sounds better. */
+    @Volatile var headset: AudioDeviceInfo? = null
+    private var trackFor: AudioDeviceInfo? = null
+    private var opened: AudioTrack? = null
+
+    private fun track(): AudioTrack {
+        val wanted = headset
+        opened?.let { if (trackFor?.id == wanted?.id) return it; it.release() }
+        trackFor = wanted
+        return build(wanted).also { opened = it }
+    }
+
+    private fun build(headset: AudioDeviceInfo?) = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             // On a Bluetooth call channel only «communication» sound reaches the glasses.
             .setUsage(if (headset != null) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT).build())
         .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(NativeTts.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build()
+        .setBufferSizeInBytes(NativeTts.RATE / 2).setTransferMode(AudioTrack.MODE_STREAM).build().apply { if (headset != null) preferredDevice = headset }
 
     init {
-        if (headset != null) track.preferredDevice = headset
         scope.launch(Dispatchers.Default.limitedParallelism(1)) {
             var engine: NativeTts? = null
             try {
@@ -60,13 +71,14 @@ class Speaker(scope: CoroutineScope, models: SpeechModels, headset: AudioDeviceI
                     play(sound)
                     waiting.update { it - 1 }
                 }
-            } finally { track.release() }
+            } finally { opened?.release() }
         }
     }
 
     private suspend fun play(sound: Phrase) {
         val pcm = sound.pcm!!
         if (pcm.isEmpty() || sound.generation != generation.get()) return
+        val track = track()
         track.play()
         val start = track.playbackHeadPosition
         var at = 0

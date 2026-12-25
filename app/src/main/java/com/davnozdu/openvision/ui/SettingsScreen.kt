@@ -161,8 +161,14 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
 
 @Composable
 private fun Talk(settings: Settings) {
-    Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
-    Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
+    var always by remember { mutableStateOf(settings.alwaysListen) }
+    Card { Toggle("Ждать обращения голосом", always) { always = it; settings.alwaysListen = it } }
+    Note(if (always) "Микрофон очков открыт всё время. Это заметно расходует батарею очков и телефона."
+        else "Микрофон закрыт, пока вы не нажмёте на очки, на сферу или «Спросить» в уведомлении. После разговора он снова закрывается.")
+    if (always) {
+        Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
+        Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
+    }
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
     Card {
         Column(Modifier.padding(16.dp)) {

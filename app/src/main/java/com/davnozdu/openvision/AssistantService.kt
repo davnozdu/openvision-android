@@ -27,6 +27,8 @@ import com.davnozdu.openvision.speech.SpeechModels
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Keeps the assistant alive with the screen off. */
@@ -37,6 +39,10 @@ class AssistantService : LifecycleService() {
     private var route: AudioRoute? = null
     private var starting = false
     private var listenAtOnce = false
+    private var wanted = false
+    private var allLanguages = false
+    private val changing = Mutex()
+    private var ready: Pair<SpeechModels, Settings>? = null
     private var buttons: MediaSession? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -80,13 +86,11 @@ class AssistantService : LifecycleService() {
                 return@launch
             }
             val settings = Settings(this@AssistantService)
-            val audio = AudioRoute(this@AssistantService).also { route = it }
-            val headset = audio.open(settings.glassesMic)
-            val voice = Speaker(lifecycleScope, models, audio.headset).also { speaker = it }
+            val voice = Speaker(lifecycleScope, models).also { speaker = it }
             voice.voice = settings.voice
             voice.speed = settings.speedPercent / 100f
             val camera = if (settings.glassesCamera) GlassesCamera(lifecycleScope) else PhoneCamera(this@AssistantService, this@AssistantService)
-            val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { listener?.translate(it) }).also { assistant = it }
+            val brain = Assistant(this@AssistantService, lifecycleScope, settings, camera, voice, { listener?.reset() }, { allLanguages = it; listener?.translate(it) }, ::microphone).also { assistant = it }
             // A tap on the touchpad arrives as the headset's play/pause button.
             buttons = MediaSession(this@AssistantService, "buttons").apply {
                 setCallback(object : MediaSession.Callback() {
@@ -97,19 +101,48 @@ class AssistantService : LifecycleService() {
                     .setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
                 isActive = true
             }
-            fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
-            listener = Listener(models, audio.headset,
-                onSound = { pcm, n -> brain.onSound(pcm, n) },
-                onReady = { main {
+            ready = models to settings
+            brain.start()
+            if (settings.alwaysListen) microphone(true)
+            if (listenAtOnce) brain.tap()
+        }
+    }
+
+    /** Opens or closes the microphone; the last wish wins, and changes never overlap. */
+    private fun microphone(on: Boolean) {
+        if (wanted == on) return
+        wanted = on
+        lifecycleScope.launch { changing.withLock { if (wanted && listener == null) open() else if (!wanted) close() } }
+    }
+
+    private fun open() {
+        val (models, settings) = ready ?: return
+        val brain = assistant ?: return
+        val audio = AudioRoute(this).also { route = it }
+        val headset = audio.open(settings.glassesMic)
+        speaker?.headset = audio.headset
+        fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
+        listener = Listener(models, audio.headset,
+            onSound = { pcm, n -> brain.onSound(pcm, n) },
+            onReady = { main {
+                if (wanted) {
                     val name = headset ?: if (settings.glassesMic) "Телефон (очки не найдены)" else "Телефон"
                     Assistant.state.update { it.copy(microphone = name) }
-                    brain.start()
-                    if (listenAtOnce) brain.tap()
-                } },
-                onLive = { main { brain.onLive(it) } },
-                onUtterance = { text, language -> main { brain.onUtterance(text, language) } },
-                onError = { main { fail(it) } })
-        }
+                    brain.onMicrophone()
+                }
+            } },
+            onLive = { main { if (wanted) brain.onLive(it) } },
+            onUtterance = { text, language -> main { if (wanted) brain.onUtterance(text, language) } },
+            onError = { main { fail(it) } }).also { if (allLanguages) it.translate(true) }
+    }
+
+    private suspend fun close() {
+        Assistant.state.update { it.copy(microphone = "") }
+        val old = listener ?: return
+        listener = null
+        withContext(Dispatchers.IO) { old.stop() }
+        speaker?.headset = null
+        route?.close(); route = null
     }
 
     private fun fail(message: String) {
@@ -130,7 +163,7 @@ class AssistantService : LifecycleService() {
     private fun notification() = NotificationCompat.Builder(this, CHANNEL).also {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Помощник", NotificationManager.IMPORTANCE_LOW))
-    }.setSmallIcon(R.drawable.ic_glasses).setContentTitle("Помощник слушает").setOngoing(true)
+    }.setSmallIcon(R.drawable.ic_glasses).setContentTitle("Помощник включён").setOngoing(true)
         .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, "Спросить", PendingIntent.getService(this, 2, intent(this, TAP), PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, "Выключить", PendingIntent.getService(this, 1, intent(this, STOP), PendingIntent.FLAG_IMMUTABLE)).build()

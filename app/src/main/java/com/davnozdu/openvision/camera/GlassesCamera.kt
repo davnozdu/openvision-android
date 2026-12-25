@@ -55,7 +55,6 @@ class GlassesCamera(
     private var session: DeviceSession? = null
     private var camera: Camera? = null
     private var watch: Job? = null
-    private var probe: Job? = null
     private var recording: Job? = null
     /** Sound of the glasses' own microphones along with the video; only while recording. */
     private var codec: AudioCodec? = null
@@ -93,6 +92,7 @@ class GlassesCamera(
                         if (frame.isCompressed) recorder.video(frame.bytes(), frame.presentationTimeUs, frame.width, frame.height)
                     }
                 }
+                session?.let { recordMotion(it, recorder) }
                 if (sound != null) launch(Dispatchers.IO) {
                     stream.audioStream.buffer(Channel.UNLIMITED).collect { frame ->
                         val samples = frame.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -204,8 +204,6 @@ class GlassesCamera(
             current.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
         }
         if (state != DeviceSessionState.STARTED) { close(); throw CameraException("Очки не ответили, наденьте их и попробуйте снова" + reason(lastError)) }
-        probe?.cancel()
-        probe = MotionProbe.start(scope, current)
         return current
     }
 

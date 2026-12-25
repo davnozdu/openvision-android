@@ -17,12 +17,11 @@ class HevcView(private val surface: Surface) : AutoCloseable {
     private var bytes = 0
     private var lastArrival = 0L
     private var longestGap = 0L
-    private var lastFilmed = 0L
     private val info = MediaCodec.BufferInfo()
 
     @Synchronized fun show(frame: ByteArray, width: Int, height: Int, timeUs: Long, isConfig: Boolean) {
         val now = System.nanoTime() / 1000
-        if (!isConfig) { lastFilmed = timeUs; count(frame.size, now) }
+        if (!isConfig) count(frame.size, now)
         try {
             val decoder = codec ?: MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_HEVC).also {
                 codec = it
@@ -58,7 +57,7 @@ class HevcView(private val surface: Surface) : AutoCloseable {
         arrived++; bytes += size
         val passed = now - secondStart
         if (passed < 1_000_000) return
-        Log.i("HevcView", "${arrived * 1_000_000L / passed} fps, ${bytes * 8_000L / passed} kbit/s, longest gap ${longestGap / 1000} ms, held ${pacer.holdUs / 1000} ms, filmed at $lastFilmed us, travel ${now - lastFilmed} us")
+        Log.i("HevcView", "${arrived * 1_000_000L / passed} fps, ${bytes * 8_000L / passed} kbit/s, longest gap ${longestGap / 1000} ms, held ${pacer.holdUs / 1000} ms")
         secondStart = now; arrived = 0; bytes = 0; longestGap = 0
     }
 
