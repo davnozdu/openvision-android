@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -109,18 +110,26 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30).also { camera = it }
+        // Bluetooth, and then the other app on its way to the server, give the video so many bits a second: fewer frames are sharper ones.
+        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 15).also { camera = it }
         val out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         var sending: Job? = null
         try {
             glasses.openVideo { stream ->
                 sending = lifecycleScope.launch(Dispatchers.IO.limitedParallelism(1)) {
+                    var frames = 0; var bytes = 0L; var since = SystemClock.elapsedRealtime()
                     try {
                         stream.videoStream.collect { frame ->
                             if (!frame.isCompressed) return@collect
                             val data = frame.bytes()
                             out.writeInt(data.size); out.writeInt(if (frame.isCodecConfig) 1 else 0); out.writeInt(frame.width); out.writeInt(frame.height)
                             out.writeLong(frame.presentationTimeUs); out.write(data); out.flush()
+                            frames++; bytes += data.size
+                            val passed = SystemClock.elapsedRealtime() - since
+                            if (passed >= 5000) {
+                                Log.i(TAG, "${frame.width}x${frame.height}, ${frames * 1000 / passed} fps, ${bytes * 8 / passed} kbit/s")
+                                frames = 0; bytes = 0; since += passed
+                            }
                         }
                     } catch (e: IOException) { Log.i(TAG, "ChatGPT closed the camera") }
                 }
