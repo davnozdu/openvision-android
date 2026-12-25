@@ -504,7 +504,11 @@ class Assistant(
     /** Nobody waits for the picture: it comes into the gallery by itself, and only a failure is told. */
     private fun shootAside(eye: CameraSource, fine: Boolean) {
         cameraIdle?.cancel()
+        val before = shooting
         shooting = scope.launch {
+            // The time of this one begins when the one before has arrived.
+            before?.join()
+            cameraIdle?.cancel()
             val trouble = try {
                 val photo = shoot(eye, true, FULL_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
@@ -544,6 +548,8 @@ class Assistant(
         val before = shooting
         if (fresh) cameraIdle?.cancel()
         val taking = if (!fresh) null else scope.async {
+            before?.join()
+            cameraIdle?.cancel()
             shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
                 closeCameraLater()
                 withContext(Dispatchers.IO) { try { taken.save(context) } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
