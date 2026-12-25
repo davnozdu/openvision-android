@@ -63,7 +63,7 @@ class ToolsTest {
         assertEquals("Буду в 18:30, дом 12", Phone.withoutCodes("Буду в 18:30, дом 12"))
     }
 
-    @Test fun toolListIsValid() = assertEquals(7, Tools.LIST.length())
+    @Test fun toolListIsValid() = assertEquals(8, Tools.LIST.length())
 
     @Test fun notesSurviveTheFile() {
         val all = listOf(Note(2, "Встреча", "Итог", "раз\nдва"), Note(1, "Код", "12"))
