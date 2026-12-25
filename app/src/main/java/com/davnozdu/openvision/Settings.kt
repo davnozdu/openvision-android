@@ -64,8 +64,8 @@ class Settings(context: Context) {
     var cameraApps: Set<String>
         get() = if (cameraFile.exists()) cameraFile.readLines().filter { it.isNotBlank() }.toSet() else CAMERA_APPS.first().second.toSet()
         set(v) = cameraFile.writeText(v.joinToString("\n", postfix = "\n"))
-    /** Photos show the middle of what the wide lens sees. */
-    var closePhoto by flag("close_photo", true)
+    /** Photos show the lower middle of what the wide lens sees; otherwise all of it. */
+    var closePhoto by flag("close_photo", false)
     val photoCloser get() = if (closePhoto) 1.5f else 1f
     /** Recordings in 1080×1920 at 24 frames instead of 720×1280 at 30. */
     var sharpVideo by flag("sharp_video", false)

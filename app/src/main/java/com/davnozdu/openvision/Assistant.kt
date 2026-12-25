@@ -506,7 +506,7 @@ class Assistant(
         cameraIdle?.cancel()
         shooting = scope.launch {
             val trouble = try {
-                val photo = shoot(eye, true, ASIDE_MS, fine)
+                val photo = shoot(eye, true, FULL_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
                 Log.i(TAG, "photo saved")
                 keep(photo, false)
@@ -899,6 +899,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L
         private const val ASIDE_MS = 25_000L
+        /** The whole picture in the best quality comes slowly over Bluetooth, but nobody waits for it. */
+        private const val FULL_MS = 75_000L
         private const val ALOUD_MS = 30_000L
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 5

@@ -241,7 +241,7 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
     OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
     Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
     Card { Toggle("Снимок ближе", settings.closePhoto) { settings.closePhoto = it } }
-    Note("Объектив очков очень широкий, и предметы на фото кажутся далёкими. Включено: остаётся середина кадра, в полтора раза крупнее. Выключено: весь кадр.")
+    Note("Объектив очков очень широкий, и предметы на фото кажутся далёкими. Включено: остаётся нижняя часть кадра, в полтора раза крупнее. Выключено: весь кадр.")
     Card { Toggle("Чёткое видео", settings.sharpVideo) { settings.sharpVideo = it } }
     Note("Запись 1080×1920, до 24 кадров в секунду: лучше видны детали и текст. Выключено: 720×1280 и 30 кадров, движение плавнее. Нужен Wi-Fi между очками и телефоном, приложение включает его само на время записи.")
     Card { Toggle("Забирать снятое кнопкой сразу", settings.takeCaptures) { settings.takeCaptures = it } }
