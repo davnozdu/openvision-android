@@ -12,10 +12,11 @@ import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** The phone's back camera: to try everything without the glasses. */
+/** The phone's back camera: when it is asked for, or the glasses are not there. */
 class PhoneCamera(private val context: Context, private val owner: LifecycleOwner) : CameraSource {
     private var provider: ProcessCameraProvider? = null
     private var capture: ImageCapture? = null
@@ -25,7 +26,7 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
     private suspend fun ensureOpen(): ImageCapture = withContext(Dispatchers.Main) {
         capture ?: try {
             val cameras = ProcessCameraProvider.awaitInstance(context)
-            val use = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+            val use = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
             cameras.unbindAll()
             cameras.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, use)
             provider = cameras
@@ -33,7 +34,11 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
         } catch (e: IllegalArgumentException) { throw CameraException("Камера телефона недоступна") }
     }
 
-    override suspend fun capture(): Photo {
+    // Android may refuse the camera silently to an app that is not on the screen.
+    override suspend fun capture(): Photo = withTimeoutOrNull(8000) { take() }
+        ?: throw CameraException("Телефон не дал включить свою камеру. Разблокируйте его и попробуйте ещё раз")
+
+    private suspend fun take(): Photo {
         val use = ensureOpen()
         return suspendCancellableCoroutine { continuation ->
             use.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {

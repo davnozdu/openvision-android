@@ -407,6 +407,8 @@ private fun Talk(settings: Settings) {
         Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
         Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
     }
+    Card { Toggle("Можно перебивать", settings.bargeIn) { settings.bargeIn = it } }
+    Note("Заговорите, пока «Рая» отвечает: она замолчит и выслушает. Если она замолкает от чужих голосов рядом, выключите: останутся «стоп», её имя и касание дужки.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
     Card {
         Column(Modifier.padding(16.dp)) {

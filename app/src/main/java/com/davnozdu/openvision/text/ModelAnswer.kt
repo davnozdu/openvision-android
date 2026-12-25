@@ -23,7 +23,7 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
         VoiceCommand.LOUDER -> "громче"
         VoiceCommand.QUIETER -> "тише"
         null -> when (local) {
-            LocalCommand.Photo -> "сделать фото"
+            is LocalCommand.Photo -> "сделать фото" + when (local.phone) { true -> " телефоном"; false -> " очками"; null -> "" }
             LocalCommand.Time -> "сказать время"
             LocalCommand.Date -> "сказать дату"
             LocalCommand.Battery -> "сказать заряд"
@@ -55,7 +55,7 @@ object ModelAnswer {
         fun simple(voice: VoiceCommand) = if (inside.isEmpty()) Understood(voice) else Understood()
         fun simple(local: LocalCommand) = if (inside.isEmpty()) Understood(local = local) else Understood()
         return when (name) {
-            "photo" -> simple(LocalCommand.Photo)
+            "photo" -> simple(LocalCommand.Photo(LocalCommand.lens(phrase).second))
             "video_start" -> simple(VoiceCommand.RECORD)
             "video_stop" -> simple(VoiceCommand.RECORD_STOP)
             "camera_on" -> simple(VoiceCommand.CAMERA_ON)

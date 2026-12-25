@@ -1,0 +1,29 @@
+package com.davnozdu.openvision.text
+
+/** While she answers, the microphone hears her own voice too. Tells the words of the owner from the words of the answer. */
+object BargeIn {
+    /** One strange word may be a mishearing. */
+    private const val LEAST = 2
+    /** She reads figures aloud in words, which her text does not have. */
+    private val figures = listOf("ноль", "один", "одна", "одно", "два", "две", "три", "четыр", "пят", "шест", "сем", "восем", "девят", "десят", "сорок", "сто", "двест", "тысяч",
+        "двадцат", "тридцат", "надцат", "половин", "процент", "градус", "ровно")
+
+    fun by(heard: String, answer: String): Boolean {
+        val words = words(words(heard, answer))
+        val own = own(answer)
+        val strange = words.count { w -> own.none { Matcher.same(it, w) } && figures.none { it in w } }
+        return strange >= LEAST && strange * 10 >= words.size * 6
+    }
+
+    /** What the owner said, without a piece of the answer that was heard before it. */
+    fun words(heard: String, answer: String): String {
+        val all = heard.trim().split(Regex("\\s+"))
+        val own = own(answer)
+        val lead = all.takeWhile { w -> words(w).all { p -> own.any { Matcher.same(it, p) } } }.size
+        // A word or two in common is chance: «а что это».
+        return if (lead >= 3) all.drop(lead).joinToString(" ") else heard.trim()
+    }
+
+    private fun own(answer: String) = words(answer + " " + SpeechText.prepare(answer)).toSet()
+    private fun words(text: String) = ModelAnswer.plain(text).split(' ', ':').filter { it.isNotEmpty() }
+}

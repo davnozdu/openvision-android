@@ -141,7 +141,7 @@ class FeedService : LifecycleService() {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private suspend fun stream(client: Socket) {
-        val glasses = GlassesCamera(lifecycleScope, VideoQuality.HIGH, 30, large = true, closer = Settings(this).photoCloser, onInput = ::pressed).also { camera = it }
+        val glasses = GlassesCamera(this, lifecycleScope, VideoQuality.HIGH, 30, large = true, closer = Settings(this).photoCloser, onInput = ::pressed).also { camera = it }
         var better: Job? = null
         out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         try {

@@ -9,7 +9,10 @@ object Wording {
     fun understand(context: Context, text: String): Understood {
         VoiceCommand.of(text)?.let { return Understood(voice = it) }
         LocalCommand.of(text)?.let { return Understood(local = it) }
-        val alike = (matcher ?: Matcher(context.assets.open("commands.txt").bufferedReader().use { it.readText() }).also { matcher = it }).find(text)
+        val known = matcher ?: Matcher(context.assets.open("commands.txt").bufferedReader().use { it.readText() }).also { matcher = it }
+        val (rest, phone) = LocalCommand.lens(text)
+        if (phone != null && known.find(rest) == "PHOTO") return Understood(local = LocalCommand.Photo(phone))
+        val alike = known.find(text)
         return Understood(VoiceCommand.alike(alike), LocalCommand.alike(alike))
     }
 }

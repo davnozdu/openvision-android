@@ -53,6 +53,7 @@ fun VideoFrame.bytes() = ByteArray(buffer.remaining()).also { buffer.duplicate()
 
 /** The camera of the Meta glasses through the Device Access Toolkit: session → camera → stream → photo. */
 class GlassesCamera(
+    private val context: android.content.Context,
     private val scope: CoroutineScope,
     // For photos alone the smallest stream costs the least battery and Bluetooth.
     private var quality: VideoQuality = VideoQuality.LOW,

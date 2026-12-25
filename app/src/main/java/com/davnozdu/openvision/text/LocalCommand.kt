@@ -3,7 +3,8 @@ package com.davnozdu.openvision.text
 /** Simple requests that the phone fulfils by itself: at once, without the network and without a model. Only a phrase that is
  * understood whole counts; anything else goes on to the AI, which costs a second but not a mistake. */
 sealed interface LocalCommand {
-    data object Photo : LocalCommand
+    /** [phone]: with the phone's camera or the glasses'; null when it was not said. */
+    data class Photo(val phone: Boolean? = null) : LocalCommand
     data object Time : LocalCommand
     data object Date : LocalCommand
     data object Battery : LocalCommand
@@ -27,10 +28,22 @@ sealed interface LocalCommand {
         private val timer = Regex("^(?:(?:поставь|заведи|включи|запусти|установи) )?таймер (?:на )?$SPAN$|^засеки $SPAN$")
         private val remind = Regex("^напомни через $SPAN (.+)$")
 
+        private val lens = Regex("(?:^| )(?:на|через|с|со|камерой)(?: (?:мой|мои|моего|моих|камеру|камеры|камерой))* (телефон[а-я]*|смартфон[а-я]*|очки|очков|очками)(?= |$)")
+
+        /** «сделай фото на телефон»: the phrase without the camera, and whether it is the phone's. */
+        internal fun lens(phrase: String): Pair<String, Boolean?> {
+            val text = ModelAnswer.plain(phrase)
+            val m = lens.find(text) ?: return text to null
+            return text.removeRange(m.range).trim() to !m.groupValues[1].startsWith("очк")
+        }
+
+        private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
+
         fun of(utterance: String): LocalCommand? {
+            val (rest, phone) = lens(utterance)
+            if (photo.matches(rest.split(' ').filter { it !in filler }.joinToString(" "))) return Photo(phone)
             val text = Regex("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
             return when {
-                Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$").matches(text) -> Photo
                 Regex("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
                 Regex("^(какое|какая) (сегодня )?(число|дата|день)( сегодня)?$|^какой (сегодня )?день( недели)?( сегодня)?$").matches(text) -> Date
                 Regex("^(какой |сколько )?(заряд|зарядки|зарядка|батареи|батарея)( у)?( телефона| на телефоне| батареи| осталось)*$").matches(text) -> Battery
@@ -49,7 +62,7 @@ sealed interface LocalCommand {
 
         /** The command by its name in commands.txt. */
         fun alike(label: String?): LocalCommand? = when (label) {
-            "PHOTO" -> Photo; "TIME" -> Time; "DATE" -> Date; "BATTERY" -> Battery; "PLACE" -> Place
+            "PHOTO" -> Photo(); "TIME" -> Time; "DATE" -> Date; "BATTERY" -> Battery; "PLACE" -> Place
             "MISSED" -> MissedCalls; "SMS" -> NewMessages; "TODAY" -> Calendar(0); "TOMORROW" -> Calendar(1)
             else -> null
         }

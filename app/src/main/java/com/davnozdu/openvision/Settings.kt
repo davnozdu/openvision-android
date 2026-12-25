@@ -54,6 +54,8 @@ class Settings(context: Context) {
     var wakeRequired by flag("wake_required", true)
     /** Off: the microphone opens only at a tap. On: it is always open for the wake phrase, at the cost of both batteries. */
     var alwaysListen by flag("always_listen", false)
+    /** Any words of the owner end an answer, not only «стоп» and the name. */
+    var bargeIn by flag("barge_in", true)
     var glassesMic by flag("glasses_mic", true)
     /** Packages that get the glasses instead of the phone's camera. The root module reads this file when such an app starts. */
     private val cameraFile = java.io.File(context.applicationContext.filesDir, "camera_apps")

@@ -16,6 +16,7 @@ import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.VoiceCommand
 import com.davnozdu.openvision.text.WakePhrase
 import com.davnozdu.openvision.text.Aloud
+import com.davnozdu.openvision.text.BargeIn
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Understood
@@ -56,7 +57,7 @@ data class AssistantState(
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
 class Assistant(
     private val context: Context, private val scope: CoroutineScope, private val settings: Settings,
-    private val camera: CameraSource, private val speaker: Speaker, private val forgetHeard: () -> Unit,
+    private val camera: CameraSource, private val phoneCamera: CameraSource, private val speaker: Speaker, private val forgetHeard: () -> Unit,
     private val listenToAll: (Boolean) -> Unit, private val microphone: (Boolean) -> Unit,
 ) {
     private val tools = Tools(context, settings)
@@ -82,6 +83,13 @@ class Assistant(
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
         if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) finish()
+        else if (busy() && bargesIn(text)) {
+            Log.i(TAG, "broken in upon")
+            answer?.cancel()
+            speaker.stop()
+            // What is being said now is the next question: it must not be forgotten.
+            keepListening()
+        }
         // Someone is talking: the window must not close in the middle of a question.
         else if (state.value.stage == Stage.LISTENING && text.isNotEmpty()) keepListening()
     }
@@ -97,11 +105,17 @@ class Assistant(
             // While answering, the microphone also hears the answer: only the wake phrase or «стоп» counts.
             busy() -> if (called != null) { interrupt(); if (called.isNotBlank()) handle(called) }
                 else if (VoiceCommand.of(text) == VoiceCommand.STOP) finish()
+                else if (bargesIn(text)) { interrupt(); handle(BargeIn.words(text, answered())) }
             called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else handle(called)
             state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
-            state.value.stage == Stage.LISTENING -> handle(text)
+            state.value.stage == Stage.LISTENING -> handle(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
         }
     }
+
+    /** The last answer, of which an echo may still be heard. */
+    private fun answered() = state.value.lines.takeLastWhile { !it.fromUser }.joinToString(" ") { it.text }
+
+    private fun bargesIn(text: String) = settings.bargeIn && !state.value.translating && meeting == null && BargeIn.by(text, answered())
 
     /** The button on the screen, or a touch of the glasses: listen right now, or enough. */
     fun tap() {
@@ -309,11 +323,12 @@ class Assistant(
     private suspend fun fulfil(command: LocalCommand, text: String): Boolean {
         when (command) {
             LocalCommand.Photo -> {
-                val photo = camera.captureBest()
+                val lens = lens(command.phone)
+                val photo = lens.captureBest()
                 closeCameraLater()
                 withContext(Dispatchers.IO) { photo.save(context) }
                 keep(photo, false)
-                say("Готово, снимок в галерее.")
+                say(if (lens === phoneCamera && camera !== phoneCamera) "Готово, снято телефоном, снимок в галерее." else "Готово, снимок в галерее.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -342,6 +357,14 @@ class Assistant(
             }
         }
         return true
+    }
+
+    /** The glasses take pictures whenever they are connected; without them, or when asked to, the phone does. */
+    private fun lens(phone: Boolean?): CameraSource = when {
+        phone == true -> phoneCamera
+        camera === phoneCamera || SoundService.near(context.getSystemService(AudioManager::class.java)) -> camera
+        phone == false -> throw CameraException("Очки не подключены. Наденьте их или скажите: сделай фото на телефон")
+        else -> phoneCamera
     }
 
     /** The volume of what sounds in the glasses now: of the call channel while their microphone is open, otherwise of music. */
@@ -502,7 +525,7 @@ class Assistant(
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         detailed = call.arguments.optBoolean("detail")
-                        photo = photo ?: (if (save || detailed) camera.captureBest() else camera.capture()).also { closeCameraLater() }
+                        photo = photo ?: lens(if (args.optString("camera") == "phone") true else null).let { if (save || detailed) it.captureBest() else it.capture() }.also { closeCameraLater() }
                         if (save) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
@@ -553,6 +576,7 @@ class Assistant(
 
     private fun closeCameraLater() {
         cameraIdle?.cancel()
+        if (phoneCamera !== camera) phoneCamera.close()
         if (state.value.cameraOn || recorder != null) return
         cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
     }

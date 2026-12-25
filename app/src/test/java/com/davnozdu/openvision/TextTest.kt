@@ -4,6 +4,7 @@ import com.davnozdu.openvision.text.AssistantName
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.Aloud
+import com.davnozdu.openvision.text.BargeIn
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
@@ -69,7 +70,11 @@ class TextTest {
     @Test fun simpleRequestsStayOnThePhone() {
         assertEquals(VoiceCommand.RECORD, VoiceCommand.of("Рая, сделай видео."))
         assertEquals(VoiceCommand.CAMERA_ON, VoiceCommand.of("Запусти камеру"))
-        for (t in listOf("Сделай фото", "Рая, сделай, пожалуйста, фотографию.", "Сфотографируй", "Сфотографируй на память")) assertEquals(t, LocalCommand.Photo, LocalCommand.of(t))
+        for (t in listOf("Сделай фото", "Рая, сделай, пожалуйста, фотографию.", "Сфотографируй", "Сфотографируй на память")) assertEquals(t, LocalCommand.Photo(), LocalCommand.of(t))
+        assertEquals(LocalCommand.Photo(phone = true), LocalCommand.of("Сделай фото на телефон"))
+        assertEquals(LocalCommand.Photo(phone = true), LocalCommand.of("Сфотографируй это камерой телефона"))
+        assertEquals(LocalCommand.Photo(phone = false), LocalCommand.of("Рая, сделай фото через очки!"))
+        assertNull(LocalCommand.of("Сфотографируй телефон"))
         for (t in listOf("Сколько времени?", "Который сейчас час?", "Скажи, сколько сейчас времени")) assertEquals(t, LocalCommand.Time, LocalCommand.of(t))
         assertEquals(LocalCommand.Date, LocalCommand.of("Какой сегодня день недели?"))
         assertEquals(LocalCommand.Date, LocalCommand.of("Какое сегодня число?"))
@@ -94,10 +99,20 @@ class TextTest {
             "Что такое календарь?", "Напомни, кто написал Войну и мир", "Время собирать камни", "Поставь таймер на много минут")) assertNull(t, LocalCommand.of(t))
     }
 
+    @Test fun ownerMayBreakInButHerOwnVoiceMayNot() {
+        val answer = "Сегодня в Праге облачно, около 7 градусов. Вечером возможен небольшой дождь, поэтому лучше взять зонт."
+        for (echo in listOf("сегодня в праге облачно", "около семи градусов вечером", "возможен небольшой дождь поэтому", "лучше взять зон", "дождь", "ага"))
+            assertEquals(echo, false, BargeIn.by(echo, answer))
+        assertEquals(false, BargeIn.by("сейчас семнадцать четырнадцать", "Сейчас 17:14."))
+        for (own in listOf("подожди скажи лучше про завтра", "сделай фото", "какой заряд телефона", "лучше взять зонт а какая погода в брно")) assertEquals(own, true, BargeIn.by(own, answer))
+        assertEquals("а что в брно", BargeIn.words("лучше взять зонт а что в брно", answer))
+        assertEquals("сегодня какое число", BargeIn.words("сегодня какое число", answer))
+    }
+
     @Test fun smallModelIsTrustedOnlyWithinItsRules() {
         fun read(answer: String, phrase: String) = ModelAnswer.read(answer, phrase)
         assertEquals("<start_of_turn>user\nсделай еще фото<end_of_turn>\n<start_of_turn>model\n", ModelAnswer.prompt("Сделай ещё фото!"))
-        assertEquals(Understood(local = LocalCommand.Photo), read("photo()", "Щёлкни-ка нас"))
+        assertEquals(Understood(local = LocalCommand.Photo()), read("photo()", "Щёлкни-ка нас"))
         assertEquals(Understood(VoiceCommand.RECORD), read("video_start()", "Снимай всё, что происходит"))
         assertEquals(Understood(local = LocalCommand.Call("позвони мама чехия")), read("call(мама чехия)", "Набери-ка маму в Чехии"))
         assertEquals(Understood(local = LocalCommand.Remind(20, "выключить суп")), read("remind_in(20,выключить суп)", "Минут через двадцать напомни суп выключить"))

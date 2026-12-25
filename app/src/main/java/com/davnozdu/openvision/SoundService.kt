@@ -86,6 +86,9 @@ class SoundService : LifecycleService() {
         fun glasses(audio: AudioManager) = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && GLASSES.containsMatchIn(it.productName) }
 
+        /** Whether the glasses are connected at all, be it for music or for a call. */
+        fun near(audio: AudioManager) = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && GLASSES.containsMatchIn(it.productName) }
+
         /** After a change in the settings, or when the glasses appear. */
         fun refresh(context: Context) {
             val intent = Intent(context, SoundService::class.java)
