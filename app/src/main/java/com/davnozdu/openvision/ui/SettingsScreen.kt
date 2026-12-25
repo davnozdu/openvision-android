@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.content.Intent
 import android.net.Uri
+import com.davnozdu.openvision.Assistant
 import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.Callee
