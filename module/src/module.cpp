@@ -48,6 +48,7 @@ class OchkiCamera : public zygisk::ModuleBase {
     JNIEnv* env = nullptr;
     std::string dex;
     int root = -1;
+    bool meta = false;
 
 public:
     void onLoad(zygisk::Api* a, JNIEnv* e) override { api = a; env = e; }
@@ -60,6 +61,7 @@ public:
             if (name && !strncmp(name, META, strlen(META)) && strcmp(name, META)) { env->ReleaseStringUTFChars(args->nice_name, name); name = nullptr; }
             if (name) { app = name; app.resize(std::min(app.find(':'), app.size())); env->ReleaseStringUTFChars(args->nice_name, name); }
         }
+        meta = app == META;
         if (known(app) && chosen(app)) {
             int dir = api->getModuleDir();
             int fd = dir < 0 ? -1 : openat(dir, "hook.dex", O_RDONLY | O_CLOEXEC);
@@ -123,7 +125,7 @@ private:
         JNINativeMethod native{"setTransform", "(Landroid/view/Surface;I)V", (void*) setTransform};
         env->RegisterNatives(hook, &native, 1);
         if (!clear(env, "natives")) return false;
-        env->CallStaticVoidMethod(hook, env->GetStaticMethodID(hook, "install", "(I)V"), root);
+        env->CallStaticVoidMethod(hook, env->GetStaticMethodID(hook, "install", "(IZ)V"), root, (jboolean) meta);
         return clear(env, "install");
     }
 };

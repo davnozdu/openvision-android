@@ -45,17 +45,22 @@ final class Phrase {
     /** The place outlives the connections to the glasses, but not a new pairing. */
     private void watch() {
         List<WeakReference<Object>> seats = new ArrayList<>();
+        long pause = 15_000;
+        int failed = 0;
         while (true) {
             try {
-                Thread.sleep(seats.isEmpty() ? 15_000 : 300_000);
+                Thread.sleep(seats.isEmpty() ? pause : 300_000);
+                // The search is not free: rarer and rarer while there is nothing to find.
+                pause = Math.min(pause * 2, 300_000);
                 boolean kept = !seats.isEmpty();
                 for (WeakReference<Object> s : seats) kept &= s.get() != null;
                 if (kept) continue;
+                if (!seats.isEmpty()) pause = 15_000;
                 seats.clear();
                 Application app = (Application) Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
                 if (app != null) sit(app.getClassLoader(), seats);
             } catch (InterruptedException e) { return;
-            } catch (Throwable t) { Log.w(TAG, "left alone", t); return; }
+            } catch (Throwable t) { Log.w(TAG, "not found", t); if (++failed == 5) return; }
         }
     }
 
