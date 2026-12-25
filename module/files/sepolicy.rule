@@ -1,0 +1,4 @@
+# The app asks the root side of the module for the feed through a socket that zygote opened.
+# Gemini lives in the Google app, which is a priv_app; ChatGPT is an untrusted_app.
+allow untrusted_app_all zygote unix_stream_socket { read write getattr }
+allow priv_app zygote unix_stream_socket { read write getattr }
