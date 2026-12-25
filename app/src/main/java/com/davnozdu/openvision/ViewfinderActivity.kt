@@ -44,7 +44,7 @@ import kotlinx.coroutines.launch
 class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var status by mutableStateOf("Подключаю камеру очков…")
     private var label by mutableStateOf("")
-    /** Smooth: 504×896 at up to 30 frames. Sharp: 720×1280 at up to 24, for small print. Bluetooth decides how many really come. */
+    /** Smooth: 504×896 at up to 30 frames. Sharp: 720×1280 for small print. Bluetooth decides how many really come. */
     private var smooth = true
     private var surface: SurfaceHolder? = null
     private var camera: GlassesCamera? = null
@@ -71,7 +71,7 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         val holder = surface ?: return
         disconnect()
         status = "Подключаю камеру очков…"
-        val glasses = GlassesCamera(lifecycleScope, if (smooth) VideoQuality.MEDIUM else VideoQuality.HIGH, if (smooth) 30 else 24).also { camera = it }
+        val glasses = GlassesCamera(lifecycleScope, if (smooth) VideoQuality.MEDIUM else VideoQuality.HIGH, 30).also { camera = it }
         val screen = HevcView(holder.surface).also { view = it }
         job = lifecycleScope.launch {
             try {
