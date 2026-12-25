@@ -53,6 +53,9 @@ class MainActivity : ComponentActivity() {
     private val glassesPermission = registerForActivityResult(Wearables.RequestPermissionContract()) { result ->
         glasses = if (result.getOrDefault(PermissionStatus.Denied) == PermissionStatus.Granted) "Камера очков разрешена" else "Камера очков не разрешена"
     }
+    private val soundPermission = registerForActivityResult(Wearables.RequestPermissionContract()) { result ->
+        glasses = if (result.getOrDefault(PermissionStatus.Denied) == PermissionStatus.Granted) "Звук с очков разрешён" else "Звук с очков не разрешён"
+    }
     private val picker = registerForActivityResult(PickVisualMedia()) { uri -> if (uri != null) AssistantService.show(this, uri) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,7 +69,7 @@ class MainActivity : ComponentActivity() {
                 AssistantService.stop(this)
                 startActivity(Intent(this, ViewfinderActivity::class.java))
             },
-            ::register, { glassesPermission.launch(Permission.CAMERA) }, { AssistantService.meeting(this) })
+            ::register, { glassesPermission.launch(Permission.CAMERA) }, { AssistantService.meeting(this) }, { soundPermission.launch(Permission.MICROPHONE) })
         if (savedInstanceState == null && isVoiceInvocationsIntent(intent)) called()
         setContent {
             AppTheme {

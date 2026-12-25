@@ -17,13 +17,14 @@ import kotlin.math.max
 
 /** A picture as it was taken; [forModel] is the small copy that is sent. */
 class Photo(private val source: ImageDecoder.Source, private val original: ByteArray?, private val mime: String) {
-    val forModel: ByteArray by lazy {
+    fun forModel(detailed: Boolean): ByteArray {
+        val side = if (detailed) DETAILED_SIDE else MAX_SIDE
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val longest = max(info.size.width, info.size.height)
-            if (longest > MAX_SIDE) decoder.setTargetSize(info.size.width * MAX_SIDE / longest, info.size.height * MAX_SIDE / longest)
+            if (longest > side) decoder.setTargetSize(info.size.width * side / longest, info.size.height * side / longest)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }.toByteArray()
     }
 
     /** Puts the original into the phone's gallery, album «Очки». */
@@ -46,6 +47,8 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
 
     companion object {
         private const val MAX_SIDE = 1280
+        /** For small print: menus, documents, price tags. */
+        private const val DETAILED_SIDE = 2560
         fun of(bytes: ByteArray, mime: String) = Photo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), bytes, mime)
         fun of(context: Context, uri: Uri) = Photo(ImageDecoder.createSource(context.contentResolver, uri), null, "")
     }
@@ -56,6 +59,9 @@ class CameraException(message: String) : IOException(message)
 interface CameraSource {
     /** Turns the camera on (or leaves it on) and takes a picture; throws [CameraException] with words for the user. */
     suspend fun capture(): Photo
+
+    /** The best picture the camera can take, even if it takes longer. */
+    suspend fun captureBest(): Photo = capture()
     suspend fun open()
     fun close()
 

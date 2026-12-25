@@ -5,6 +5,12 @@ import android.util.Log
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.photo.types.PhotoQuality
+import com.meta.wearable.dat.camera.photo.types.PhotoResolution
+import com.meta.wearable.dat.camera.photo.types.PhotoState
+import com.meta.wearable.dat.camera.removeCamera
+import com.meta.wearable.dat.camera.types.AudioCodec
+import com.meta.wearable.dat.camera.types.AudioSampleRate
 import com.meta.wearable.dat.camera.types.PhotoData
 import com.meta.wearable.dat.camera.types.StreamConfiguration
 import com.meta.wearable.dat.camera.types.StreamState
@@ -17,17 +23,22 @@ import com.meta.wearable.dat.core.session.DeviceSessionState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
+import java.nio.ByteOrder
 
 /** The frame's bytes; its own buffer is reused by the SDK. */
 fun VideoFrame.bytes() = ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) }
@@ -44,6 +55,8 @@ class GlassesCamera(
     private var camera: Camera? = null
     private var watch: Job? = null
     private var recording: Job? = null
+    /** Sound of the glasses' own microphones along with the video; only while recording. */
+    private var codec: AudioCodec? = null
     @Volatile private var lastError: String? = null
 
     override suspend fun open() = lock.withLock { ensureStreaming(); Unit }
@@ -55,30 +68,88 @@ class GlassesCamera(
         close()
         quality = VideoQuality.HIGH
         frameRate = 24
+        var allowed = false
+        Wearables.checkPermissionStatus(Permission.MICROPHONE).fold(onSuccess = { allowed = it == PermissionStatus.Granted }, onFailure = { _, _ -> })
         try {
-            ensureStreaming { stream ->
-                recording = scope.launch {
-                    launch(Dispatchers.IO) {
-                        // Late frames wait in memory while the storage is busy: a lost one would spoil the video until the next key frame.
-                        stream.videoStream.buffer(Channel.UNLIMITED).collect { frame ->
-                            if (frame.isCompressed) recorder.video(frame.bytes(), frame.presentationTimeUs, frame.width, frame.height)
-                        }
-                    }
-                    stream.state.first { it == StreamState.STREAMING }
-                    // A tap on the glasses only pauses the stream, and the next tap goes on in the same file.
-                    stream.state.first { it == StreamState.STOPPED || it == StreamState.CLOSED }
-                    onEnd()
-                }
+            if (allowed) try { recordWith(recorder, AudioCodec.PCM(AudioSampleRate.RATE_48000, 1), onEnd); return@withLock } catch (e: CameraException) {
+                Log.w(TAG, "no direct sound", e)
+                recording?.cancel(); recording = null
+                close()
             }
-            Unit
+            recordWith(recorder, null, onEnd)
         } catch (e: CameraException) { stopRecording(); throw e }
+    }
+
+    private suspend fun recordWith(recorder: VideoRecorder, sound: AudioCodec?, onEnd: () -> Unit) {
+        codec = sound
+        recorder.soundRate = if (sound != null) 48_000 else 16_000
+        ensureStreaming { stream ->
+            recording = scope.launch {
+                launch(Dispatchers.IO) {
+                    // Late frames wait in memory while the storage is busy: a lost one would spoil the video until the next key frame.
+                    stream.videoStream.buffer(Channel.UNLIMITED).collect { frame ->
+                        if (frame.isCompressed) recorder.video(frame.bytes(), frame.presentationTimeUs, frame.width, frame.height)
+                    }
+                }
+                if (sound != null) launch(Dispatchers.IO) {
+                    stream.audioStream.buffer(Channel.UNLIMITED).collect { frame ->
+                        val samples = frame.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                        recorder.sound(ShortArray(samples.remaining()).also { samples.get(it) }, 48_000)
+                    }
+                }
+                stream.state.first { it == StreamState.STREAMING }
+                // A tap on the glasses only pauses the stream, and the next tap goes on in the same file.
+                stream.state.first { it == StreamState.STOPPED || it == StreamState.CLOSED }
+                onEnd()
+            }
+        }
     }
 
     override fun stopRecording() {
         recording?.cancel(); recording = null
+        codec = null
         quality = VideoQuality.LOW
         frameRate = 2
         close()
+    }
+
+    /** A separate photo in full resolution. It cannot be taken while video runs, and older firmware may not have it: then a video frame serves. */
+    override suspend fun captureBest(): Photo {
+        val best = lock.withLock { if (recording != null) null else fullPhoto() }
+        return best ?: capture()
+    }
+
+    private suspend fun fullPhoto(): Photo? {
+        checkAccess()
+        val current = connect()
+        dropCamera()
+        var added: Camera? = null
+        current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true))
+            .fold(onSuccess = { added = it }, onFailure = { error, _ -> Log.w(TAG, "full photo: ${error.description}") })
+        camera = added ?: return null
+        val began = System.nanoTime()
+        try {
+            val photo = added!!.photo
+            return coroutineScope {
+                val failed = async(start = CoroutineStart.UNDISPATCHED) { photo.errors.first() }
+                val taken = async(start = CoroutineStart.UNDISPATCHED) { photo.photoStream.first() }
+                val data = withTimeoutOrNull(FULL_PHOTO_MS) {
+                    val ready = async { photo.state.first { it == PhotoState.STARTED } }
+                    val started = select { ready.onAwait { true }; failed.onAwait { false } }
+                    if (!started) { ready.cancel(); null } else {
+                        photo.capturePhoto(PhotoResolution.FULL, PhotoQuality.HIGH)
+                        select { taken.onAwait { it }; failed.onAwait { null } }
+                    }
+                }
+                if (failed.isCompleted) Log.w(TAG, "full photo: ${failed.await().description}")
+                failed.cancel(); taken.cancel()
+                data?.let {
+                    Log.i(TAG, "full photo: ${it.imageData.size} bytes in ${(System.nanoTime() - began) / 1_000_000} ms")
+                    val jpeg = it.imageData.size > 2 && it.imageData[0] == 0xFF.toByte() && it.imageData[1] == 0xD8.toByte()
+                    Photo.of(it.imageData, if (jpeg) "image/jpeg" else "image/heic")
+                }
+            }
+        } finally { dropCamera() }
     }
 
     override suspend fun capture(): Photo = lock.withLock {
@@ -98,23 +169,13 @@ class GlassesCamera(
     private suspend fun ensureStreaming(onStream: (Stream) -> Unit = {}): Camera {
         camera?.let { if (it.stream.state.value == StreamState.STREAMING) return it }
         if (recording != null) throw CameraException("Запись на паузе, коснитесь очков, чтобы продолжить")
-        close()
         lastError = null
         checkAccess()
 
-        var created: DeviceSession? = null
-        Wearables.createSession(AutoDeviceSelector()).fold(onSuccess = { created = it }, onFailure = { error, _ -> lastError = error.description })
-        val current = created ?: throw CameraException("Очки не подключены" + reason(lastError))
-        session = current
-        watch = scope.launch { current.errors.collect { lastError = it.description } }
-        current.start()
-        val state = withTimeoutOrNull(CONNECT_MS) {
-            current.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
-        }
-        if (state != DeviceSessionState.STARTED) { close(); throw CameraException("Очки не ответили, наденьте их и попробуйте снова" + reason(lastError)) }
-
+        val current = connect()
+        dropCamera()
         var added: Camera? = null
-        current.addCamera(StreamConfiguration(videoQuality = quality, frameRate = frameRate, compressVideo = true))
+        current.addCamera(StreamConfiguration(audioCodec = codec, videoQuality = quality, frameRate = frameRate, compressVideo = true))
             .fold(onSuccess = { added = it }, onFailure = { error, _ -> lastError = error.description })
         val opened = added ?: run { close(); throw CameraException("Камера очков не включилась" + reason(lastError)) }
         camera = opened
@@ -125,6 +186,31 @@ class GlassesCamera(
             throw CameraException("Камера очков не включилась" + reason(lastError))
         }
         return opened
+    }
+
+    /** The running session, or a new one. */
+    private suspend fun connect(): DeviceSession {
+        session?.let { if (it.state.value == DeviceSessionState.STARTED) return it }
+        close()
+        var created: DeviceSession? = null
+        Wearables.createSession(AutoDeviceSelector()).fold(onSuccess = { created = it }, onFailure = { error, _ -> lastError = error.description })
+        val current = created ?: throw CameraException("Очки не подключены" + reason(lastError))
+        session = current
+        watch = scope.launch { current.errors.collect { lastError = it.description } }
+        current.start()
+        val state = withTimeoutOrNull(CONNECT_MS) {
+            current.state.first { it == DeviceSessionState.STARTED || it == DeviceSessionState.STOPPED }
+        }
+        if (state != DeviceSessionState.STARTED) { close(); throw CameraException("Очки не ответили, наденьте их и попробуйте снова" + reason(lastError)) }
+        return current
+    }
+
+    /** A stopped camera cannot be started again; the session takes a new one only after the old one is removed. */
+    private fun dropCamera() {
+        val old = camera ?: return
+        camera = null
+        old.stop()
+        session?.removeCamera()
     }
 
     /** The grant is kept in the glasses: until the link to them is up the question fails or times out, which is not a refusal. */
@@ -154,6 +240,7 @@ class GlassesCamera(
         const val TAG = "GlassesCamera"
         const val ACCESS_ATTEMPTS = 3
         const val CONNECT_MS = 15_000L
+        const val FULL_PHOTO_MS = 25_000L
         const val CAPTURE_MS = 12_000L
     }
 }

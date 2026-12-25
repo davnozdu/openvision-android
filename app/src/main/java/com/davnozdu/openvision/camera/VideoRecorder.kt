@@ -29,14 +29,18 @@ class VideoRecorder(private val context: Context) {
     }
 
     private val info = MediaCodec.BufferInfo()
-    private val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
-        configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SOUND_RATE, 1).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, 64_000)
+    /** 48 kHz straight from the glasses, or 16 kHz of the headset microphone. Changes only before the first file. */
+    @Volatile var soundRate = HEADSET_RATE
+    private var encoder: MediaCodec? = null
+
+    private fun openEncoder() = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).apply {
+        configure(MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, soundRate, 1).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, if (soundRate > HEADSET_RATE) 160_000 else 64_000)
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
         }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         start()
     }
-    private val openedUs = now()
+    private var openedUs = 0L
     private var soundFormat: MediaFormat? = null
     private var soundUs = 0L
     private var config: ByteArray? = null
@@ -59,7 +63,14 @@ class VideoRecorder(private val context: Context) {
         try {
             if (key && (piece == null || time - piece!!.startUs > SEGMENT_US)) {
                 // The sound track can only be added before the start: give the microphone a moment.
+                if (openedUs == 0L) openedUs = now()
                 if (soundFormat == null && now() - openedUs < SOUND_WAIT_US) return
+                if (soundFormat == null && soundRate != HEADSET_RATE) {
+                    Log.w(TAG, "no direct sound, taking the headset")
+                    encoder?.release(); encoder = null
+                    soundRate = HEADSET_RATE; soundUs = 0; openedUs = now()
+                    return
+                }
                 finishPiece()
                 config?.let { piece = begin(it, width, height, time) }
             }
@@ -70,32 +81,43 @@ class VideoRecorder(private val context: Context) {
         } catch (e: IOException) { fail(e) } catch (e: IllegalStateException) { fail(e) }
     }
 
-    @Synchronized fun sound(pcm: ShortArray, n: Int) {
-        if (closed || failure != null) return
+    /** Sound at another rate than the chosen one is another microphone's and is left out. */
+    @Synchronized fun sound(pcm: ShortArray, rate: Int) {
+        if (closed || failure != null || rate != soundRate) return
         try {
-            val input = encoder.dequeueInputBuffer(0)
-            if (input >= 0) {
-                encoder.getInputBuffer(input)!!.apply { clear(); order(java.nio.ByteOrder.nativeOrder()).asShortBuffer().put(pcm, 0, n) }
-                // Counted by samples; after a gap in the microphone it catches up with the clock.
-                val began = now() - n * 1_000_000L / SOUND_RATE
-                if (began - soundUs > 300_000) soundUs = began
+            val encoder = this.encoder ?: openEncoder().also { this.encoder = it }
+            // Counted by samples; after a gap in the microphone it catches up with the clock.
+            val began = now() - pcm.size * 1_000_000L / rate
+            if (began - soundUs > 300_000) soundUs = began
+            var at = 0
+            while (at < pcm.size) {
+                val input = encoder.dequeueInputBuffer(5_000)
+                if (input < 0) { soundUs += (pcm.size - at) * 1_000_000L / rate; break }
+                val buffer = encoder.getInputBuffer(input)!!.apply { clear() }.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                val n = minOf(pcm.size - at, buffer.remaining())
+                buffer.put(pcm, at, n)
                 encoder.queueInputBuffer(input, 0, n * 2, soundUs, 0)
-                soundUs += n * 1_000_000L / SOUND_RATE
-            }
-            while (true) {
-                val output = encoder.dequeueOutputBuffer(info, 0)
-                if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { soundFormat = encoder.outputFormat; continue }
-                if (output < 0) break
-                val p = piece
-                val time = info.presentationTimeUs - (p?.startUs ?: 0)
-                if (p != null && p.sound >= 0 && time > p.lastSoundUs && time >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                    p.lastSoundUs = time
-                    info.presentationTimeUs = time
-                    p.muxer.writeSampleData(p.sound, encoder.getOutputBuffer(output)!!, info)
-                }
-                encoder.releaseOutputBuffer(output, false)
+                soundUs += n * 1_000_000L / rate
+                at += n
+                drain(encoder)
             }
         } catch (e: IllegalStateException) { fail(e) }
+    }
+
+    private fun drain(encoder: MediaCodec) {
+        while (true) {
+            val output = encoder.dequeueOutputBuffer(info, 0)
+            if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { soundFormat = encoder.outputFormat; continue }
+            if (output < 0) break
+            val p = piece
+            val time = info.presentationTimeUs - (p?.startUs ?: 0)
+            if (p != null && p.sound >= 0 && time > p.lastSoundUs && time >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                p.lastSoundUs = time
+                info.presentationTimeUs = time
+                p.muxer.writeSampleData(p.sound, encoder.getOutputBuffer(output)!!, info)
+            }
+            encoder.releaseOutputBuffer(output, false)
+        }
     }
 
     /** Closes the last file; returns how many were saved. */
@@ -103,8 +125,8 @@ class VideoRecorder(private val context: Context) {
         if (closed) return saved
         closed = true
         finishPiece()
-        encoder.runCatching { stop() }
-        encoder.release()
+        encoder?.runCatching { stop() }
+        encoder?.release()
         return saved
     }
 
@@ -148,7 +170,7 @@ class VideoRecorder(private val context: Context) {
 
     private companion object {
         const val TAG = "VideoRecorder"
-        const val SOUND_RATE = 16_000
+        const val HEADSET_RATE = 16_000
         const val SOUND_WAIT_US = 2_000_000L
         const val SEGMENT_US = 10 * 60 * 1_000_000L
     }

@@ -44,7 +44,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 
     companion object {
         val LIST = JSONArray("""[
-{"type":"function","function":{"name":"take_photo","description":"Сделать снимок камерой очков и увидеть то, на что смотрит пользователь.","parameters":{"type":"object","properties":{"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"}},"required":[]}}},
+{"type":"function","function":{"name":"take_photo","description":"Сделать снимок камерой очков и увидеть то, на что смотрит пользователь.","parameters":{"type":"object","properties":{"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"},"detail":{"type":"boolean","description":"Снять в полном качестве, на несколько секунд дольше. Включай для мелкого текста: меню, документ, ценник, далёкая вывеска"}},"required":[]}}},
 {"type":"function","function":{"name":"web_search","description":"Найти в интернете свежие сведения: новости, погоду, цены, часы работы, отзывы.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"set_reminder","description":"Поставить таймер или напоминание. Укажи in_minutes для «через…» или at для точного времени.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"О чём напомнить, фразой для произнесения вслух"},"in_minutes":{"type":"number"},"at":{"type":"string","description":"Местное время, 2026-01-31T18:00:00"}},"required":["text"]}}},
 {"type":"function","function":{"name":"list_reminders","description":"Перечислить поставленные таймеры и напоминания.","parameters":{"type":"object","properties":{}}}},

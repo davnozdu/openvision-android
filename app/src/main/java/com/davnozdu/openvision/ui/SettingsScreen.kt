@@ -148,6 +148,8 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
             }
         }
     }
+    OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
+    Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
     if (!glasses.ready) Note("Сначала включите режим разработчика для очков в приложении Meta AI, затем нажмите «Подключить».")
     Card {
         Toggle("Микрофон очков", settings.glassesMic) { settings.glassesMic = it }

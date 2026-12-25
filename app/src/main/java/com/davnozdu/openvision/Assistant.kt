@@ -105,7 +105,7 @@ class Assistant(
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
         val current = recorder ?: return
-        current.sound(pcm, n)
+        current.sound(pcm.copyOf(n), 16_000)
         // Say it at once: the walk goes on, and nothing more is being recorded.
         if (current.failure != null) scope.launch { if (recorder === current) speak(stopRecording()) }
     }
@@ -311,23 +311,26 @@ class Assistant(
             if (calls.isEmpty()) break
             if (reply.content.isNotBlank()) onText("\n")
             var photo: Photo? = null
+            var detailed = false
             for (call in calls) {
                 val result = try {
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
-                        photo = photo ?: camera.capture().also { closeCameraLater() }
-                        if (call.arguments.optBoolean("save")) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
+                        val save = call.arguments.optBoolean("save")
+                        detailed = call.arguments.optBoolean("detail")
+                        photo = photo ?: (if (save || detailed) camera.captureBest() else camera.capture()).also { closeCameraLater() }
+                        if (save) { withContext(Dispatchers.IO) { photo!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
                 } catch (e: IOException) { "Не получилось: ${e.message}" }
                 turn += JSONObject().put("role", "tool").put("tool_call_id", call.id).put("content", result)
             }
-            photo?.let { turn += image("Снимок с камеры:", it) }
+            photo?.let { turn += image("Снимок с камеры:", it, detailed) }
         }
         history += turn
         trimHistory()
     }
 
-    private suspend fun image(text: String, photo: Photo) = withContext(Dispatchers.Default) { LlmClient.image(text, photo.forModel) }
+    private suspend fun image(text: String, photo: Photo, detailed: Boolean = false) = withContext(Dispatchers.Default) { LlmClient.image(text, photo.forModel(detailed)) }
 
     /** Only the newest picture stays in the conversation, and only the last turns: both cost tokens every time. */
     private fun trimHistory() {
