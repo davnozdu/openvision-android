@@ -11,7 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-data class Provider(val id: String, val title: String, val url: String, val model: String)
+data class Provider(val id: String, val title: String, val url: String, val model: String, val note: String)
 
 class Settings(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -49,11 +49,11 @@ class Settings(context: Context) {
 
     companion object {
         val PROVIDERS = listOf(
-            Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest"),
-            Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6"),
-            Provider("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-            Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash"),
-            Provider("custom", "Свой сервер", "", ""),
+            Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
+            Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),
+            Provider("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "Ключ API, подписка ChatGPT не действует"),
+            Provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "Сотни моделей по одному ключу"),
+            Provider("custom", "Свой сервер", "", "", "Любой адрес, совместимый с OpenAI"),
         )
     }
 }

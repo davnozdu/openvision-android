@@ -44,6 +44,7 @@ class AssistantService : LifecycleService() {
             STOP -> stopSelf()
             TAP -> assistant?.tap()
             RECORD -> assistant?.record(!Assistant.state.value.recording)
+            CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
             else -> if (!starting) { starting = true; begin() }
@@ -136,6 +137,7 @@ class AssistantService : LifecycleService() {
         private const val TAP = "tap"
         private const val TRANSLATE = "translate"
         private const val RECORD = "record"
+        private const val CAMERA = "camera"
         private const val PICTURE = "picture"
 
         private fun intent(context: Context, action: String?) = Intent(context, AssistantService::class.java).setAction(action)
@@ -144,6 +146,7 @@ class AssistantService : LifecycleService() {
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
         fun record(context: Context) { context.startService(intent(context, RECORD)) }
+        fun camera(context: Context) { context.startService(intent(context, CAMERA)) }
         fun show(context: Context, picture: Uri) {
             context.startService(intent(context, PICTURE).setData(picture).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
         }

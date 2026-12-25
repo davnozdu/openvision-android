@@ -3,9 +3,10 @@ package com.davnozdu.openvision
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
@@ -16,9 +17,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.davnozdu.openvision.ui.Actions
+import com.davnozdu.openvision.ui.App
 import com.davnozdu.openvision.ui.AppTheme
-import com.davnozdu.openvision.ui.MainScreen
-import com.davnozdu.openvision.ui.SettingsScreen
+import com.davnozdu.openvision.ui.GlassesStatus
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
@@ -27,7 +29,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private var inSettings by mutableStateOf(false)
     private var glasses by mutableStateOf("Нет разрешения Bluetooth")
     private var glassesReady by mutableStateOf(false)
     private var watching: Job? = null
@@ -44,23 +45,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         connectSdk()
+        val actions = Actions(::power, { AssistantService.tap(this) }, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+            { AssistantService.record(this) }, { AssistantService.translate(this) }, { AssistantService.camera(this) },
+            viewfinder = {
+                // Another app will need the microphone and the camera of the glasses.
+                AssistantService.stop(this)
+                startActivity(Intent(this, ViewfinderActivity::class.java))
+            },
+            ::register, { glassesPermission.launch(Permission.CAMERA) })
         setContent {
             AppTheme {
                 val state by Assistant.state.collectAsStateWithLifecycle()
-                BackHandler(inSettings) { inSettings = false }
-                if (inSettings) SettingsScreen(glasses, glassesReady, onBack = { inSettings = false }, onRegister = ::register,
-                    onCameraAccess = { glassesPermission.launch(Permission.CAMERA) })
-                else MainScreen(state, onPower = ::power, onTap = { AssistantService.tap(this) }, onSettings = { inSettings = true },
-                    onRecord = { AssistantService.record(this) },
-                    onTranslate = { AssistantService.translate(this) },
-                    onPicture = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
-                    onViewfinder = {
-                        // Another app will need the microphone and the camera of the glasses.
-                        AssistantService.stop(this)
-                        startActivity(Intent(this, ViewfinderActivity::class.java))
-                    })
+                App(state, GlassesStatus(glassesReady, glasses), actions)
             }
         }
     }

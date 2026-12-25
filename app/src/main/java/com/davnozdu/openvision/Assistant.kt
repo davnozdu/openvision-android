@@ -52,6 +52,7 @@ class Assistant(
     private var window: Job? = null
     private var cameraIdle: Job? = null
     private var picture: Photo? = null
+    private var startedAt = System.currentTimeMillis()
     @Volatile private var recorder: VideoRecorder? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
@@ -138,7 +139,7 @@ class Assistant(
     private fun handle(text: String) {
         when (VoiceCommand.of(text)) {
             VoiceCommand.STOP -> { interrupt(); return }
-            VoiceCommand.NEW_CHAT -> { history.clear(); state.update { it.copy(lines = emptyList()) }; speak("Начинаем заново."); return }
+            VoiceCommand.NEW_CHAT -> { history.clear(); startedAt = System.currentTimeMillis(); state.update { it.copy(lines = emptyList()) }; speak("Начинаем заново."); return }
             VoiceCommand.CAMERA_ON -> { cameraMode(true); return }
             VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
             VoiceCommand.TRANSLATOR_ON -> { translator(true); return }
@@ -161,7 +162,7 @@ class Assistant(
         }
     }
 
-    private fun cameraMode(on: Boolean) = run {
+    fun cameraMode(on: Boolean) = run {
         if (on) { cameraIdle?.cancel(); camera.open() } else if (recorder == null) camera.close()
         state.update { it.copy(cameraOn = on) }
         say(if (on) "Камера включена. Спрашивайте, я вижу то же, что и вы." else "Камера выключена.")
@@ -224,10 +225,18 @@ class Assistant(
                 Log.w(TAG, "bad reply", e)
                 say("Сервер ИИ прислал непонятный ответ.")
             }
+            remember()
             speaker.awaitSilence()
             forgetHeard()
             keepListening()
         }
+    }
+
+    /** Only conversations in which the user said something are worth keeping. */
+    private suspend fun remember() {
+        val lines = state.value.lines
+        if (lines.none { it.fromUser }) return
+        try { History.save(context, Conversation(startedAt, lines)) } catch (e: IOException) { Log.w(TAG, "history not saved", e) }
     }
 
     private suspend fun converse(question: String, onText: (String) -> Unit) {

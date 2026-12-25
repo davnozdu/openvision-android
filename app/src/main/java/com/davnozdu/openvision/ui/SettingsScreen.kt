@@ -1,19 +1,28 @@
 package com.davnozdu.openvision.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -21,7 +30,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -32,65 +40,177 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.NativeTts
-import kotlinx.coroutines.launch
-import org.json.JSONException
 import java.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import org.json.JSONException
+
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), VOICE("Голос помощника"), ABOUT_ME("О вас") }
 
 @Composable
-fun SettingsScreen(glasses: String, glassesReady: Boolean, onBack: () -> Unit, onRegister: () -> Unit, onCameraAccess: () -> Unit) {
+fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
     val context = LocalContext.current
     val settings = remember { Settings(context) }
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Text("Настройки", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onBack) { Text("Готово") }
+    key(page) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), Arrangement.spacedBy(10.dp)) {
+            if (page == Page.ROOT) Heading(page.title) else Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ open(Page.ROOT) }, Modifier.offset(x = (-12).dp)) { Icon(Icons.Back, "Назад") }
+                Text(page.title, style = MaterialTheme.typography.titleLarge)
             }
-            Text("Изменения подействуют при следующем включении помощника.", style = MaterialTheme.typography.bodySmall)
+            when (page) {
+                Page.ROOT -> Root(settings, glasses, open, actions)
+                Page.AI -> Ai(settings)
+                Page.GLASSES -> Glasses(settings, glasses, actions)
+                Page.TALK -> Talk(settings)
+                Page.VOICE -> Voice(settings)
+                Page.ABOUT_ME -> {
+                    Note("Что помощнику стоит знать: город, языки, аллергии, как к вам обращаться. Отправляется вместе с каждым вопросом.")
+                    Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
+                }
+            }
+            if (page != Page.ROOT) Note("Изменения подействуют при следующем включении помощника.")
+        }
+    }
+}
 
-            Title("Очки")
-            Text(glasses)
+@Composable
+private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Unit, actions: Actions) {
+    val ready = settings.key.isNotBlank() || settings.providerId == "custom"
+    Title("ИИ")
+    Card {
+        Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
+        Divider()
+        Item(Icons.Person, "О вас", if (settings.about.isBlank()) "" else "Заполнено") { open(Page.ABOUT_ME) }
+    }
+    Title("Устройства")
+    Card {
+        Item(Icons.Glasses, "Очки", if (glasses.ready) "Подключены" else "Не подключены", !glasses.ready) { open(Page.GLASSES) }
+        Divider()
+        Item(Icons.Viewfinder, "Видоискатель", "ChatGPT, Gemini", onClick = actions.viewfinder)
+    }
+    Title("Речь")
+    Card {
+        Item(Icons.Mic, "Разговор", if (settings.wakeRequired) settings.wakePhrases.substringBefore(',').trim().replaceFirstChar { it.uppercaseChar() } else "Без обращения") { open(Page.TALK) }
+        Divider()
+        Item(Icons.Speaker, "Голос помощника", NativeTts.VOICES.getOrNull(settings.voice)?.second.orEmpty()) { open(Page.VOICE) }
+    }
+    Title("О приложении")
+    Card { Item(Icons.Info, "Версия", BuildConfig.VERSION_NAME, onClick = null) }
+    Note("Речь распознаётся и озвучивается на телефоне. В ИИ уходят текст вопроса и снимки.")
+}
+
+@Composable
+private fun Ai(settings: Settings) {
+    var provider by remember { mutableStateOf(settings.providerId) }
+    Card {
+        Settings.PROVIDERS.forEachIndexed { i, p ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().selectable(provider == p.id, role = Role.RadioButton) { settings.providerId = p.id; provider = p.id }.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Column {
+                    Text(p.title)
+                    Text(p.note, color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (provider == p.id) Icon(Icons.Check, null, tint = Palette.Accent)
+            }
+        }
+    }
+    key(provider) { ProviderFields(settings) }
+}
+
+@Composable
+private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+            Icon(Icons.Glasses, null, Modifier.size(64.dp), if (glasses.ready) Palette.Accent else Palette.Muted)
+            Text(glasses.text, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onRegister, enabled = !glassesReady) { Text("Подключить") }
-                OutlinedButton(onCameraAccess, enabled = glassesReady) { Text("Доступ к камере") }
+                Button(actions.register, enabled = !glasses.ready) { Text("Подключить") }
+                OutlinedButton(actions.cameraAccess, enabled = glasses.ready) { Text("Доступ к камере") }
             }
-            Toggle("Микрофон очков", settings.glassesMic) { settings.glassesMic = it }
-            Toggle("Камера очков, иначе камера телефона", settings.glassesCamera) { settings.glassesCamera = it }
+        }
+    }
+    if (!glasses.ready) Note("Сначала включите режим разработчика для очков в приложении Meta AI, затем нажмите «Подключить».")
+    Card {
+        Toggle("Микрофон очков", settings.glassesMic) { settings.glassesMic = it }
+        Divider()
+        Toggle("Камера очков", settings.glassesCamera) { settings.glassesCamera = it }
+    }
+    Note("Если выключить, помощник возьмёт микрофон или камеру телефона.")
+}
 
-            Title("Искусственный интеллект")
-            var provider by remember { mutableStateOf(settings.providerId) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                for (p in Settings.PROVIDERS) FilterChip(provider == p.id, { settings.providerId = p.id; provider = p.id }, { Text(p.title) })
-            }
-            key(provider) { ProviderFields(settings) }
-
-            Title("Разговор")
-            Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it }
-            Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
-            var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
+@Composable
+private fun Talk(settings: Settings) {
+    Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
+    Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
+    var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
+    Card {
+        Column(Modifier.padding(16.dp)) {
             Text("Ждать следующий вопрос: $follow с")
             Slider(follow.toFloat(), { follow = it.roundToInt(); settings.followUpSeconds = follow }, valueRange = 4f..60f)
-            Field("О вас и ваших пожеланиях", settings.about, lines = 3) { settings.about = it }
+            Text("После ответа можно продолжать без обращения.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    Title("Команды голосом")
+    Card {
+        val commands = listOf("Стоп" to "прервать ответ", "Включи камеру" to "видеть при каждом вопросе", "Начни запись" to "видео в галерею",
+            "Останови запись" to "сохранить видео", "Включи переводчик" to "переводить собеседника", "Новый разговор" to "забыть сказанное")
+        commands.forEachIndexed { i, c ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.SpaceBetween) { Text(c.first); Text(c.second, color = Palette.Muted) }
+        }
+    }
+}
 
-            Title("Голос")
-            var voice by remember { mutableIntStateOf(settings.voice) }
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                NativeTts.VOICES.forEachIndexed { i, v -> FilterChip(voice == i, { voice = i; settings.voice = i }, { Text(v.second) }) }
+@Composable
+private fun Voice(settings: Settings) {
+    var voice by remember { mutableIntStateOf(settings.voice) }
+    Card {
+        NativeTts.VOICES.forEachIndexed { i, v ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().selectable(voice == i, role = Role.RadioButton) { voice = i; settings.voice = i }.heightIn(min = 56.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(v.second)
+                if (voice == i) Icon(Icons.Check, null, tint = Palette.Accent)
             }
-            var speed by remember { mutableIntStateOf(settings.speedPercent) }
+        }
+    }
+    var speed by remember { mutableIntStateOf(settings.speedPercent) }
+    Card {
+        Column(Modifier.padding(16.dp)) {
             Text("Скорость речи: $speed %")
             Slider(speed.toFloat(), { speed = (it / 5).roundToInt() * 5; settings.speedPercent = speed }, valueRange = 70f..160f)
         }
     }
+}
+
+@Composable fun Heading(text: String) = Text(text, Modifier.padding(top = 20.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+
+@Composable private fun Note(text: String) = Text(text, Modifier.padding(horizontal = 4.dp), Palette.Muted, style = MaterialTheme.typography.bodySmall)
+
+@Composable private fun Divider() = HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = Palette.Line)
+
+@Composable private fun Card(content: @Composable ColumnScope.() -> Unit) = Surface(Modifier.fillMaxWidth(), RoundedCornerShape(20.dp), Palette.Card) { Column(content = content) }
+
+@Composable
+private fun Item(icon: ImageVector, title: String, value: String, warn: Boolean = false, onClick: (() -> Unit)?) = Row(
+    Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).heightIn(min = 60.dp).padding(horizontal = 16.dp),
+    Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Icon(icon, null, tint = Palette.Accent)
+    Text(title, Modifier.weight(1f))
+    Text(value, color = if (warn) Palette.Warn else Palette.Muted, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+    if (onClick != null) Icon(Icons.Next, null, Modifier.size(18.dp), Palette.Muted)
 }
 
 @Composable
@@ -102,7 +222,7 @@ private fun ProviderFields(settings: Settings) {
     val scope = rememberCoroutineScope()
     Field("Ключ API", settings.key, secret = true) { settings.key = it }
     Field("Адрес сервера", settings.url) { settings.url = it }
-    OutlinedTextField(model, { model = it; settings.model = it }, Modifier.fillMaxWidth(), label = { Text("Модель") }, singleLine = true)
+    OutlinedTextField(model, { model = it; settings.model = it }, Modifier.fillMaxWidth(), label = { Text("Модель") }, shape = RoundedCornerShape(16.dp), singleLine = true)
     OutlinedButton({
         result = "Проверяю…"
         scope.launch {
@@ -119,20 +239,20 @@ private fun ProviderFields(settings: Settings) {
     if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
 }
 
-@Composable private fun Title(text: String) = Text(text, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+@Composable private fun Title(text: String) = Text(text, Modifier.padding(start = 4.dp, top = 10.dp), Palette.Muted, style = MaterialTheme.typography.labelLarge)
 
 @Composable
 private fun Toggle(text: String, initial: Boolean, onChange: (Boolean) -> Unit) {
     var on by remember { mutableStateOf(initial) }
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { on = it; onChange(it) }.heightIn(min = 60.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Text(text, Modifier.weight(1f).padding(end = 12.dp))
-        Switch(on, { on = it; onChange(it) })
+        Switch(on, null)
     }
 }
 
 @Composable
 private fun Field(label: String, initial: String, secret: Boolean = false, lines: Int = 1, onChange: (String) -> Unit) {
     var value by remember { mutableStateOf(initial) }
-    OutlinedTextField(value, { value = it; onChange(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = lines == 1, minLines = lines,
+    OutlinedTextField(value, { value = it; onChange(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, shape = RoundedCornerShape(16.dp), singleLine = lines == 1, minLines = lines,
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }

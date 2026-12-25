@@ -34,6 +34,11 @@ class StreamsTest {
         assertEquals("Окей, очки. Что это?", a.accept(null, 100))
     }
 
+    @Test fun historySurvivesTheFile() {
+        val all = listOf(Conversation(5, listOf(Line(true, "Что \"это\"?"), Line(false, "Кофейня.\nОткрыта."))), Conversation(1, emptyList()))
+        assertEquals(all, History.parse(History.format(all)))
+    }
+
     private fun chunk(delta: String) = JSONObject("""{"choices":[{"delta":$delta}]}""")
 
     @Test fun textArrivesInPieces() {
