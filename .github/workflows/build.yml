@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -45,9 +45,11 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
           ./gradlew assembleRelease --stacktrace
           rm "$KEYSTORE_FILE"
-      - uses: actions/upload-artifact@v5
-        with:
-          name: ochki-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
+      # Releases, unlike artifacts, do not use up the account's Actions storage.
+      - name: Publish the APK
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk ochki.apk
+          gh release view apk >/dev/null 2>&1 || gh release create apk --prerelease -t "Последняя сборка" -n ""
+          gh release upload apk ochki.apk --clobber
+          gh release edit apk -n "Сборка ${GITHUB_RUN_NUMBER}, ${GITHUB_SHA}"

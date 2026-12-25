@@ -20,7 +20,7 @@
 
 ## Сборка
 
-APK собирает GitHub Actions (`Build` → `ochki-apk`). Модели лежат в релизе `models-1`, суммы в `tools/models.sha256`.
+APK собирает GitHub Actions и кладёт в релиз `apk`. Модели лежат в релизе `models-1`, суммы в `tools/models.sha256`.
 
 ## Лицензии
 
