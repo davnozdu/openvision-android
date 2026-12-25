@@ -448,11 +448,14 @@ private fun Talk(settings: Settings) {
     Card { Toggle("Можно перебивать", settings.bargeIn) { settings.bargeIn = it } }
     Note("Заговорите, пока «Рая» отвечает: она замолчит и выслушает. Если она замолкает от чужих голосов рядом, выключите: останутся «стоп», её имя и касание дужки.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
+    var on by remember { mutableStateOf(settings.talkOn) }
+    Card { Toggle("Слушать дальше после ответа", on) { on = it; settings.talkOn = it } }
+    if (!on) Note("Микрофон закрывается сразу после ответа. Если «Рая» сама о чём-то спросила, она подождёт вашего ответа.")
     Card {
         Column(Modifier.padding(16.dp)) {
-            Text("Ждать следующий вопрос: $follow с")
+            Text((if (on) "Ждать следующий вопрос" else "Ждать, что вы скажете") + ": $follow с")
             Slider(follow.toFloat(), { follow = it.roundToInt(); settings.followUpSeconds = follow }, valueRange = 4f..60f)
-            Text("После ответа можно продолжать без обращения.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+            Text(if (on) "После ответа можно продолжать без обращения. Она услышит и разговоры рядом." else "После обращения и после её вопроса.", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
     Title("Команды голосом")

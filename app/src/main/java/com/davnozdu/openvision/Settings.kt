@@ -89,6 +89,8 @@ class Settings(context: Context) {
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)
+    /** After an answer she listens on without being called; otherwise only when she has asked something herself. */
+    var talkOn by flag("talk_on", false)
     var followUpSeconds by number("follow_up", 8)
     var about by text("about", "")
 

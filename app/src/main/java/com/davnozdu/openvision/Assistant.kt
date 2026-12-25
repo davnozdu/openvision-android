@@ -85,6 +85,8 @@ class Assistant(
     private var doubt: Doubt? = null
     /** A command was carried out: there is nothing to talk about, and the microphone closes at once. */
     private var fulfilled = false
+    /** She has invited to go on: «новый разговор», «включи камеру». */
+    private var awaited = false
     /** It began with the word «команда», see [Order]. */
     private var ordered = false
     /** Only the word itself was said, the rest is still to come: until when it is waited for. */
@@ -316,7 +318,7 @@ class Assistant(
         if (!verdict.right && torch != null) Actions.torch(context, !torch.on)
         if (verdict.rest.isNotBlank()) handle(verdict.rest)
         else if (verdict.right) { fulfilled = true; run { speaker.chime() } }
-        else speak("Поняла, больше так не сделаю. Скажите по-другому.")
+        else { awaited = true; speak("Поняла, больше так не сделаю. Скажите по-другому.") }
         return true
     }
 
@@ -368,6 +370,7 @@ class Assistant(
 
     private fun perform(text: String, understood: Understood) {
         // After these two she waits for a question.
+        awaited = understood.voice == VoiceCommand.CAMERA_ON || understood.voice == VoiceCommand.NEW_CHAT
         fulfilled = understood.voice != null && understood.voice != VoiceCommand.CAMERA_ON && understood.voice != VoiceCommand.NEW_CHAT
         when (understood.voice) {
             VoiceCommand.STOP, VoiceCommand.END -> { finish(); return }
@@ -701,8 +704,11 @@ class Assistant(
             remember()
             speaker.awaitSilence()
             forgetHeard()
-            // An order ends the talk too, unless she had to ask something: «По какому номеру?»
-            val over = fulfilled || ordered && state.value.lines.lastOrNull()?.text?.trimEnd()?.endsWith("?") != true
+            // Whoever has got an answer turns to other people, and what they say is not for her: she waits only for an answer to her own question.
+            val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.trimEnd().endsWith("?") } == true
+            val over = fulfilled || !asks && (ordered || !awaited && !settings.talkOn)
+            awaited = false
+            Log.i(TAG, if (doubt != null || !over) "listening on" else "the talk is over")
             fulfilled = false
             ordered = false
             if (doubt != null) keepListening(VERDICT_SECONDS) else if (over) listenOrWait() else keepListening()
