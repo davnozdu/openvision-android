@@ -62,7 +62,8 @@ class Listener(
     }
 
     private fun listen(asr: NativeAsr, mic: AudioRecord) {
-        val chunk = ShortArray(NativeAsr.RATE / 10)
+        // 80 ms: the noise suppression of the phone (NoiseAnd) works by 40 ms and gives whole blocks back without delay.
+        val chunk = ShortArray(NativeAsr.RATE * 80 / 1000)
         val assembler = UtteranceAssembler()
         var shown = ""
         var sinceReset = 0
