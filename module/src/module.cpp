@@ -141,7 +141,18 @@ static bool phraseTaken() {
     return !meta;
 }
 
-// Root side: one byte asks for the feed, the answer is the password for it; the byte 'p' asks about the phrase.
+// Whether what the button of the glasses takes is fetched at once: yes, unless turned off.
+static bool capturesWanted() {
+    FILE* prefs = fopen(PREFS, "re");
+    if (!prefs) return false;
+    char line[8192];
+    bool off = false;
+    while (fgets(line, sizeof line, prefs)) off |= strstr(line, "name=\"take_captures\" value=\"false\"") != nullptr;
+    fclose(prefs);
+    return !off;
+}
+
+// Root side: one byte asks for the feed, the answer is the password for it; the bytes 'p' and 'i' ask about the phrase and the captures.
 static void companion(int client) {
     unsigned char length;
     char name[256];
@@ -160,7 +171,7 @@ static void companion(int client) {
     char ask;
     while (read(client, &ask, 1) == 1) {
         if (app == META) {
-            if (ask != 'p' || write(client, phraseTaken() ? "y" : "n", 1) != 1) return;
+            if ((ask != 'p' && ask != 'i') || write(client, (ask == 'p' ? phraseTaken() : capturesWanted()) ? "y" : "n", 1) != 1) return;
             continue;
         }
         unsigned char random[16];

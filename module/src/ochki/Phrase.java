@@ -21,6 +21,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 /** «Hey Meta» without Meta. Its app has an empty place for somebody who decides whether a talk that the glasses ask for may begin;
  * a talk that may not begin never reaches the server. We sit in that place. Nothing of the app is changed on the disk.
@@ -37,7 +38,9 @@ final class Phrase {
     private Phrase(ParcelFileDescriptor root) { this.root = root; }
 
     static void install(ParcelFileDescriptor root) {
-        Thread t = new Thread(new Phrase(root)::watch, "ochki-phrase");
+        Phrase phrase = new Phrase(root);
+        Captures.install(() -> phrase.allowed('i'));
+        Thread t = new Thread(phrase::watch, "ochki-phrase");
         t.setDaemon(true);
         t.start();
     }
@@ -76,10 +79,8 @@ final class Phrase {
         place.setAccessible(true);
         Class<?> face = place.getType();
         long began = SystemClock.elapsedRealtime();
-        Walk walk = new Walk(channel, pairing);
-        for (Method m : Class.forName(MANAGER, false, loader).getDeclaredMethods())
-            if (Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0 && !m.getReturnType().isPrimitive()) walk.roots(m.getReturnType());
-        walk.go();
+        Walk walk = new Walk(o -> channel.isInstance(o) || pairing.isInstance(o));
+        walk.start(loader, null);
         Log.i(TAG, "looked at " + walk.seen.size() + " in " + (SystemClock.elapsedRealtime() - began) + " ms, found " + walk.found.size());
         for (Object o : walk.found) {
             if (channel.isInstance(o)) {
@@ -105,15 +106,23 @@ final class Phrase {
     }
 
     /** From one thing in the memory to the next: Android 17 no longer lists the things of a kind. It only reads. */
-    private static final class Walk {
+    static final class Walk {
         private static final int ENOUGH = 400_000;
         final Map<Object, Boolean> seen = new IdentityHashMap<>();
         final List<Object> found = new ArrayList<>();
         private final ArrayDeque<Object> queue = new ArrayDeque<>();
         private final Map<Class<?>, Field[]> fields = new HashMap<>();
-        private final Class<?>[] wanted;
+        private final Predicate<Object> wanted;
 
-        Walk(Class<?>... wanted) { this.wanted = wanted; }
+        Walk(Predicate<Object> wanted) { this.wanted = wanted; }
+
+        /** From the things that the app keeps for good, and [first]. */
+        void start(ClassLoader loader, Object first) throws ClassNotFoundException {
+            add(first);
+            for (Method m : Class.forName(MANAGER, false, loader).getDeclaredMethods())
+                if (Modifier.isStatic(m.getModifiers()) && m.getParameterCount() == 0 && !m.getReturnType().isPrimitive()) roots(m.getReturnType());
+            go();
+        }
 
         void roots(Class<?> type) {
             for (Field f : type.getDeclaredFields()) if (Modifier.isStatic(f.getModifiers()) && !f.getType().isPrimitive())
@@ -127,7 +136,7 @@ final class Phrase {
 
         void go() {
             for (Object o; (o = queue.poll()) != null; ) {
-                for (Class<?> w : wanted) if (w.isInstance(o)) found.add(o);
+                if (wanted.test(o)) found.add(o);
                 // Some of the system's own references refuse to say what they hold.
                 if (o instanceof Reference) { try { add(((Reference<?>) o).get()); } catch (RuntimeException ignored) { } continue; }
                 if (o instanceof Object[]) { for (Object e : (Object[]) o) add(e); continue; }
@@ -169,7 +178,7 @@ final class Phrase {
                 default: return TAG;
             }
             if (method.getParameterCount() != TOLD) return null;
-            if (taken()) { Log.i(TAG, "kept from Meta"); return null; }
+            if (allowed('p')) { Log.i(TAG, "kept from Meta"); return null; }
             if (before != null) return method.invoke(before, args);
             Object go = args[TOLD - 1];
             for (Class<?> c : go.getClass().getInterfaces()) for (Method m : c.getMethods())
@@ -182,10 +191,10 @@ final class Phrase {
         }
     }
 
-    /** Whether «Рая» gives the phrase to somebody else: asked each time, so that a change in the settings acts at once. */
-    private synchronized boolean taken() {
+    /** 'p': whether «Рая» gives the phrase to somebody else; 'i': whether captures are fetched at once. Asked each time, so that a change in the settings acts at once. */
+    private synchronized boolean allowed(char what) {
         try {
-            new FileOutputStream(root.getFileDescriptor()).write('p');
+            new FileOutputStream(root.getFileDescriptor()).write(what);
             return new FileInputStream(root.getFileDescriptor()).read() == 'y';
         } catch (IOException e) { Log.w(TAG, "no answer", e); return false; }
     }

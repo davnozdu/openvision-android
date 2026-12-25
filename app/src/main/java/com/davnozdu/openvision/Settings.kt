@@ -78,6 +78,8 @@ class Settings(context: Context) {
     var keepTalks by number("keep_talks", 100)
     var keepPictures by flag("keep_pictures", true)
     var autoUpdate by flag("auto_update", true)
+    /** The root module reads it: what the button of the glasses takes comes to the phone at once. */
+    var takeCaptures by flag("take_captures", true)
     var glassesCamera by flag("glasses_camera", true)
     var voice by number("voice", 4)
     var speedPercent by number("speed", 100)

@@ -1,7 +1,7 @@
 id=ochki_camera
 name=Рая: камера для ИИ
-version=0.7
-versionCode=7
+version=0.8
+versionCode=8
 author=davnozdu
 description=Вместо задней камеры телефона выбранные приложения получают камеру очков Ray-Ban Meta, пока очки надеты. Приложения выбираются в приложении «Рая». ARM64, Zygisk.
 updateJson=https://github.com/davnozdu/raya/releases/download/apk/raya-camera.json
