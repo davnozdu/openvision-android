@@ -6,6 +6,7 @@ import com.davnozdu.openvision.Notes
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.LocalCommand
+import com.davnozdu.openvision.text.Slots
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +40,7 @@ class Tools(private val context: Context, private val settings: Settings) {
             if (text.isEmpty()) "Пустая заметка не сохранена"
             else { Notes.save(context, Note(System.currentTimeMillis(), args.optString("title").trim().ifEmpty { text.take(60) }, text)); "Записано" }
         }
+        "open_app" -> args.optString("name").let { Actions.open(context, Slots.app(it) ?: it) } ?: "Такого приложения на телефоне нет"
         "find_notes" -> find(args.optString("query"))
         "find_contact", "call", "read_sms", "recent_calls" -> phone.run(name, args)
         "read_calendar", "add_event", "read_notifications", "where_am_i", "battery" -> device.run(name, args)
@@ -117,6 +119,7 @@ class Tools(private val context: Context, private val settings: Settings) {
         private const val FACTS_MS = 1500L
         val LIST = JSONArray("""[
 {"type":"function","function":{"name":"take_photo","description":"Сделать снимок и увидеть то, на что смотрит пользователь. Снимают очки, а если они не подключены, телефон.","parameters":{"type":"object","properties":{"camera":{"type":"string","enum":["phone"],"description":"Только если пользователь сам попросил снять телефоном"},"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"},"detail":{"type":"boolean","description":"Снять в полном качестве, на несколько секунд дольше. Включай для мелкого текста: меню, документ, ценник, далёкая вывеска"}},"required":[]}}},
+{"type":"function","function":{"name":"open_app","description":"Открыть приложение на экране телефона. Только если пользователь просит открыть или запустить его.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Название, как оно подписано на телефоне: Telegram, WhatsApp, Discord"}},"required":["name"]}}},
 {"type":"function","function":{"name":"web_search","description":"Найти в интернете свежие сведения: новости, погоду, цены, часы работы, отзывы.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"set_reminder","description":"Поставить таймер или напоминание. Укажи in_minutes для «через…» или at для точного времени.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"О чём напомнить, фразой для произнесения вслух"},"in_minutes":{"type":"number"},"at":{"type":"string","description":"Местное время, 2026-01-31T18:00:00"}},"required":["text"]}}},
 {"type":"function","function":{"name":"list_reminders","description":"Перечислить поставленные таймеры и напоминания.","parameters":{"type":"object","properties":{}}}},

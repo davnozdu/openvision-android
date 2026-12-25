@@ -10,6 +10,7 @@ import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Matcher
 import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.AppName
 import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.Order
 import com.davnozdu.openvision.text.Scrap
@@ -202,6 +203,19 @@ class TextTest {
         fun volume(phrase: String) = ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"volume_up\"}<end_function_call>", phrase).voice
         assertNull(volume("Давай"))
         assertEquals(VoiceCommand.LOUDER, volume("Плохо слышно"))
+    }
+
+    @Test fun anyAppIsOpenedByItsName() {
+        for (t in listOf("Открой Telegram", "Открой телеграм.", "Запусти Телеграм")) assertEquals(t, LocalCommand.OpenApp("telegram"), LocalCommand.of(t))
+        assertEquals(LocalCommand.OpenApp("дискорд"), LocalCommand.of("Открой дискорд"))
+        for (t in listOf("Запусти запись", "Запусти переводчик разговора", "Как открыть Telegram", "Открой Telegram и напиши маме привет")) assertNull(t, LocalCommand.of(t)?.takeIf { it != LocalCommand.OpenApp("translator") })
+        val labels = listOf("Telegram", "WhatsApp Business", "Discord", "Google Home", "Google Maps", "Госуслуги", "Revolut", "Mi Home")
+        fun at(name: String) = AppName.find(name, labels)?.let { labels[it] }
+        assertEquals("Discord", at("дискорд"))
+        assertEquals("Revolut", at("револют"))
+        assertEquals("Госуслуги", at("Госуслуги"))
+        assertEquals("WhatsApp Business", at("whatsapp"))
+        for (t in listOf("окно", "дверь", "Google", "")) assertNull(t, at(t))
     }
 
     @Test fun aPhotoIsKnownEvenWhenMisheard() {

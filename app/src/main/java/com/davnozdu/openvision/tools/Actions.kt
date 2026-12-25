@@ -12,6 +12,7 @@ import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import com.davnozdu.openvision.text.AppName
 import com.davnozdu.openvision.text.LocalCommand
 
 /** What the phone does at a word, without the AI. Every function returns what to say, or null when it cannot. */
@@ -85,9 +86,18 @@ object Actions {
             "spotify" -> named("com.spotify.music")
             "instagram" -> named("com.instagram.android")
             "translator" -> named("com.google.android.apps.translate")
-            else -> return null
+            else -> return byName(context, app)
         }
-        return start(context, intent, "Открываю.")
+        // «WhatsApp» may be the one for business, with another package.
+        return start(context, intent, "Открываю.") ?: byName(context, app)
+    }
+
+    /** Any app that has an icon. null when there is no such one. */
+    fun byName(context: Context, name: String): String? {
+        val packages = context.packageManager
+        val all = packages.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        val found = AppName.find(name, all.map { it.loadLabel(packages).toString() })?.let { all[it].activityInfo } ?: return null
+        return start(context, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(found.packageName, found.name), "Открываю.")
     }
 
     private fun start(context: Context, intent: Intent, done: String): String? {

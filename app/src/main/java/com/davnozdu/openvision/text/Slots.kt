@@ -239,11 +239,16 @@ object Slots {
     /** The names of the apps as the small model gives them, and how they are called aloud. */
     private val apps = linkedMapOf("maps" to "карт|навигатор|навигаци", "gallery" to "галере|фотографи", "browser" to "браузер|интернет|хром", "mail" to "почт|джимейл",
         "messages" to "сообщени|смс", "calendar" to "календар", "contacts" to "контакт|адресн", "music" to "музык|плеер", "calculator" to "калькулятор", "camera" to "камер",
-        "settings" to "настройк|параметр", "clock" to "час|будильник", "telegram" to "телеграм|телега|телегу", "whatsapp" to "ватсап|вацап|вотсап|whatsapp", "youtube" to "ютуб|ютьюб|ютюб|youtube",
+        "settings" to "настройк|параметр", "clock" to "час|будильник", "telegram" to "телеграм|телега|телегу|telegram", "whatsapp" to "ватсап|вацап|вотсап|whatsapp", "youtube" to "ютуб|ютьюб|ютюб|youtube",
         "spotify" to "спотифай|spotify", "instagram" to "инстаграм|инсту|instagram", "translator" to "переводчик").mapValues { (_, v) -> Regex("(^| )($v)") }
 
     /** The app that the phrase itself names, and only it: the small model guesses. */
     fun app(phrase: String): String? = ModelAnswer.plain(phrase).let { text -> apps.entries.filter { it.value.containsMatchIn(text) }.singleOrNull()?.key }
+
+    private val opening = Regex("^открой(?: мне)?(?: (?:приложение|программу))? (\\S+(?: \\S+){0,2})$|^запусти(?: мне)? (?:приложение|программу) (\\S+(?: \\S+){0,2})$")
+
+    /** Any other app, by its own name; whether there is such a one, the phone knows. */
+    fun otherApp(phrase: String): String? = opening.matchEntire(trimmed(phrase))?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
 
     private val on = Regex("(^| )(включ|вруб|запус|зажг|начн|начин|посвет|откр|веди|снима)")
     private val off = Regex("(^| )(выключ|отключ|выруб|погас|потуш|стоп|останов|закр|законч|заканч|заверш|прекрат|хватит|переста|убер|больше не)")

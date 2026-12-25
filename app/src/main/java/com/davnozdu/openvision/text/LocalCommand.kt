@@ -117,7 +117,8 @@ sealed interface LocalCommand {
                 Regex("^(напомни|(поставь|создай|сделай|добавь) (мне )?напоминание) ").containsMatchIn(text) -> Slots.remind(utterance)
                 Regex("^((поставь|заведи|установи) )?будильник |^разбуди ").containsMatchIn(text) -> Slots.alarm(utterance)
                 Regex("^(запиши|создай|сделай|добавь) (мне |себе )?(в )?(новую )?(заметк[уи]|блокнот) |^(запиши|пометь|отметь) себе ").containsMatchIn(text) -> Slots.note(utterance)
-                Regex("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) -> Slots.app(text)?.let { OpenApp(it) }
+                Regex("^(открой|запусти) (мне )?(приложение )?\\S+( \\S+)?$").matches(text) && Slots.app(text) != null -> Slots.app(text)?.let { OpenApp(it) }
+                Slots.otherApp(utterance) != null -> Slots.otherApp(utterance)?.let { OpenApp(it) }
                 else -> Slots.cancel(utterance) ?: Slots.reminders(utterance) ?: Slots.notes(utterance)
             }
         }
