@@ -19,7 +19,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.davnozdu.openvision.Stage
+import kotlinx.coroutines.delay
 import kotlin.math.sin
 
 /** OpenVision's orb: nine woven rings of light. It shrinks and brightens when listening, flutters when thinking, breathes widely when speaking. */
@@ -31,11 +35,20 @@ fun Orb(stage: Stage, modifier: Modifier) {
     val glow by eased(when (stage) { Stage.OFF -> .12f; Stage.LISTENING -> .62f; Stage.THINKING, Stage.LOADING -> .5f; Stage.SPEAKING -> .8f; else -> .34f })
     val light by eased(if (stage == Stage.OFF) .4f else 1f)
     var time by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(stage == Stage.OFF) {
+    val calm = stage == Stage.WAITING
+    val life = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(stage == Stage.OFF, calm) {
         // Still while switched off, and for those who turned animations off in Android.
         if (stage == Stage.OFF || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
-        val begin = withFrameNanos { it } - (time * 1e9f).toLong()
-        while (true) withFrameNanos { time = (it - begin) / 1e9f }
+        // Only while somebody can see it.
+        life.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val begin = withFrameNanos { it } - (time * 1e9f).toLong()
+            while (true) {
+                withFrameNanos { time = (it - begin) / 1e9f }
+                // So slow a turn looks the same at a quarter of the frames.
+                if (calm) delay(CALM_MS)
+            }
+        }
     }
     Canvas(modifier) {
         val radius = this.size.minDimension / 2 * size * (1 + sin(time * 1.2f) * slow + sin(time * 3.3f) * fast)
@@ -46,6 +59,8 @@ fun Orb(stage: Stage, modifier: Modifier) {
         rings(radius, spin, 2.6f, light)
     }
 }
+
+private const val CALM_MS = 28L
 
 @Composable private fun eased(target: Float) = animateFloatAsState(target, tween(500), label = "orb")
 

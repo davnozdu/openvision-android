@@ -18,7 +18,7 @@ import java.util.Set;
 
 /** The glasses come into the home network instead of raising one of their own, when an app such as «Рая» asks for Wi-Fi.
  * The app of the glasses can do that, but for other apps it always asks for Wi-Fi Direct. We stand between its part that
- * serves them and the connection. The link is kept for a while: the first join takes up to 10 s, the next photo waits for nothing.
+ * serves them and the connection. The link is kept only for a moment, for requests that follow each other: Wi-Fi costs the glasses their battery.
  * Only where Wi-Fi Direct cannot have the channel of the network that the phone is in, see Band. Elsewhere nothing is touched.
  * Refused: the request goes on as it was, for Wi-Fi Direct, and so do all others until the phone connects to its network anew: it happens
  * that phone and glasses are both in the network and the router carries nothing between them. «log.tag.OchkiStation» VERBOSE: always. */
@@ -28,7 +28,7 @@ final class Station {
     private static final String CLIENT = "com.facebook.wearable.companion.connectivity.core.featureclient.FeatureClient";
     private static final String SERVES = "ACDC: ACDCLeaseFeatureClient";
     private static final String HOME = "STATION_AP", USUAL = "WIFI_DIRECT";
-    private static final long KEEP_MS = 60_000;
+    private static final long KEEP_MS = 5_000;
 
     private final Class<?> device;
     private WeakReference<Object> client = new WeakReference<>(null);

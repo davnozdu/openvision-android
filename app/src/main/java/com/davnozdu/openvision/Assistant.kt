@@ -86,7 +86,9 @@ class Assistant(
     private val history = mutableListOf<JSONObject>()
     private var answer: Job? = null
     private var window: Job? = null
-    private var cameraIdle: Job? = null
+    /** Pictures that are being taken, and the camera mode that is being turned on: neither may lose the connection. */
+    private var shots = 0
+    private var opening = false
     private var picture: Photo? = null
     private var asked = false
     /** What the small model has understood and the owner has not confirmed yet. */
@@ -237,7 +239,7 @@ class Assistant(
     }
 
     fun close() {
-        answer?.cancel(); window?.cancel(); cameraIdle?.cancel()
+        answer?.cancel(); window?.cancel()
         endBroadcast()
         dictaphone?.let { d -> dictaphone = null; try { d.finish() } catch (e: Exception) { Log.w(TAG, "the sound waits for the next start", e) } }
         camera.stopRecording()
@@ -307,7 +309,6 @@ class Assistant(
             if (on && dictaphone != null) { say("Сначала остановите диктофон."); return@run }
             if (!on) { sayRecorded(); return@run }
             if (recorder != null) { say("Запись уже идёт."); return@run }
-            cameraIdle?.cancel()
             val fresh = VideoRecorder(context)
             fresh.onHeadsetNeeded = { scope.launch { if (recorder === fresh) microphone(true) } }
             recorder = fresh
@@ -333,7 +334,6 @@ class Assistant(
             if (dictaphone != null) { say("Сначала остановите диктофон."); return@run }
             if (recorder != null) { say("Сначала остановите запись."); return@run }
             if (!settings.liveReady) { say("Сначала впишите ключ трансляции: Настройки, Прямой эфир."); return@run }
-            cameraIdle?.cancel()
             // H.264 needs half as much again for the same picture.
             val rate = GlassesCamera.wifiBitrate.let { if (settings.liveHevc) it else minOf(6_000_000, it * 3 / 2) }
             val live = Broadcast(scope, settings.liveUrl, settings.liveKey, settings.liveHevc, if (settings.sharpVideo) 24 else 30, rate, ::AvcTranscoder)
@@ -735,14 +735,12 @@ class Assistant(
 
     /** Nobody waits for the picture: it comes into the gallery by itself, and only a failure is told. */
     private fun shootAside(eye: CameraSource, fine: Boolean) {
-        cameraIdle?.cancel()
         val before = shooting
         val talk = startedAt
         val said = state.value.lines.lastOrNull { it.fromUser }?.text
         shooting = scope.launch {
             // The time of this one begins when the one before has arrived.
             before?.join()
-            cameraIdle?.cancel()
             val trouble = try {
                 val photo = shoot(eye, true, FULL_MS, fine)
                 withContext(Dispatchers.IO) { photo.save(context) }
@@ -752,7 +750,6 @@ class Assistant(
             } catch (e: CameraException) { e.message.orEmpty()
             } catch (e: IOException) { Log.w(TAG, "photo not saved", e); "Снимок не сохранился, проверьте место на телефоне."
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет." }
-            closeCameraLater()
             if (trouble.isEmpty()) return@launch
             aloud(trouble)
         }
@@ -760,10 +757,13 @@ class Assistant(
 
     private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, quick: Boolean = limit == PHOTO_MS): Photo {
         missed = true
-        withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { missed = false; return it }
-        Log.w(TAG, "no photo in time")
-        if (recorder == null) eye.close()
-        throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
+        shots++
+        try {
+            withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { missed = false; return it }
+            Log.w(TAG, "no photo in time")
+            if (recorder == null && shots == 1) eye.close()
+            throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
+        } finally { shots--; closeCamera() }
     }
 
     /** The newest picture from the glasses; one that is still on its way is waited for. */
@@ -782,12 +782,9 @@ class Assistant(
         val before = shooting
         val talk = startedAt
         var stored = false
-        if (fresh) cameraIdle?.cancel()
         val taking = if (!fresh) null else scope.async {
             before?.join()
-            cameraIdle?.cancel()
             shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
-                closeCameraLater()
                 if (save) withContext(Dispatchers.IO) { try { taken.save(context); stored = true } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
             }
         }
@@ -841,8 +838,8 @@ class Assistant(
     }
 
     fun cameraMode(on: Boolean) = run(VIDEO_MS) {
-        if (on) { cameraIdle?.cancel(); camera.open() } else if (recorder == null) camera.close()
-        state.update { it.copy(cameraOn = on) }
+        opening = on
+        try { if (on) camera.open() else if (recorder == null) camera.close(); state.update { it.copy(cameraOn = on) } } finally { opening = false }
         say(if (on) "Камера включена. Спрашивайте, я вижу то же, что и вы." else "Камера выключена.")
     }
 
@@ -1033,7 +1030,7 @@ class Assistant(
                 val result = try {
                     if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
-                        snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, true, LOOK_MS, quick = true) }.also { closeCameraLater() }
+                        snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, true, LOOK_MS, quick = true) }
                         if (save) { withContext(Dispatchers.IO) { snap!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
                         else "Снимок сделан"
                     }
@@ -1086,11 +1083,12 @@ class Assistant(
         return !text.startsWith("Снимок с камеры:")
     }
 
-    private fun closeCameraLater() {
-        cameraIdle?.cancel()
+    /** The picture is here, so the glasses may rest at once: their battery is small. The next picture connects anew. */
+    private fun closeCamera() {
+        // Another picture is being taken over the same connection: it closes after itself.
+        if (shots > 0) return
         if (phoneCamera !== camera) phoneCamera.close()
-        if (state.value.cameraOn || recorder != null) return
-        cameraIdle = scope.launch { delay(CAMERA_IDLE_MS); if (!state.value.cameraOn && recorder == null) camera.close() }
+        if (!opening && !state.value.cameraOn && recorder == null) camera.close()
     }
 
     private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else if (dialog) DIALOG_SECONDS else settings.followUpSeconds) {
@@ -1194,7 +1192,6 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val MAX_STEPS = 6
         private const val TALK_GAP_MS = 15 * 60_000L
         private const val MAX_HISTORY = 40
-        private const val CAMERA_IDLE_MS = 20_000L
         val state = MutableStateFlow(AssistantState())
     }
 }
