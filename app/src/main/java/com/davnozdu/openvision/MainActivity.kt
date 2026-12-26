@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 AssistantService.stop(this)
                 startActivity(Intent(this, ViewfinderActivity::class.java))
             },
-            ::register, { glassesPermission.launch(Permission.CAMERA) }, { AssistantService.meeting(this) }, { soundPermission.launch(Permission.MICROPHONE) })
+            ::register, { glassesPermission.launch(Permission.CAMERA) }, { AssistantService.meeting(this) }, { soundPermission.launch(Permission.MICROPHONE) }, { AssistantService.onAir(this) })
         if (savedInstanceState == null && isVoiceInvocationsIntent(intent)) called()
         setContent {
             AppTheme {

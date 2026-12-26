@@ -21,8 +21,8 @@ import java.util.Locale
 
 /** Writes the video of the glasses and the microphone's sound into the phone's gallery for as long as there is room.
  * The video is stored as it comes, without re-encoding. A new file starts every [SEGMENT_US]: an MP4 is readable only
- * once it is finished, so a crash costs the last piece and not the whole walk. */
-class VideoRecorder(private val context: Context) {
+ * once it is finished, so a crash costs the last piece and not the whole walk. [tap] gets everything too, and then the file may be left out: not [keep]. */
+class VideoRecorder(private val context: Context, @Volatile private var keep: Boolean = true, private val tap: LiveTap? = null) {
     /** [motion] lies in the app's own folder under the name of the video: «f» lines are frames (time in the file, on the camera's clock,
      * of arrival), «g» lines are turns of the head (on the sensor's clock, of arrival, rad/s). The two clocks of the glasses differ. */
     private class Piece(val uri: Uri, val file: ParcelFileDescriptor, val muxer: MediaMuxer, val startUs: Long, val motion: Writer?) {
@@ -53,6 +53,7 @@ class VideoRecorder(private val context: Context) {
     }
     private var openedUs = 0L
     private var soundFormat: MediaFormat? = null
+    private var soundConfig: ByteArray? = null
     private var soundUs = 0L
     private var config: ByteArray? = null
     /** Video time to our clock, fixed at the first frame. */
@@ -76,6 +77,7 @@ class VideoRecorder(private val context: Context) {
         val shift = shiftUs ?: (now() - ptsUs).also { shiftUs = it }
         val time = ptsUs + shift
         val key = Hevc.isKey(data)
+        if (tap != null) config?.let { tap.video(data, time, key, it) }
         try {
             if (key && (piece == null || time - piece!!.startUs > SEGMENT_US)) {
                 // The sound track can only be added before the start: give the microphone a moment.
@@ -88,7 +90,7 @@ class VideoRecorder(private val context: Context) {
                     return
                 }
                 finishPiece()
-                config?.let { piece = begin(it, width, height, time) }
+                if (keep) config?.let { piece = begin(it, width, height, time) }
             }
             val p = piece ?: return
             val before = p.lastVideoUs
@@ -134,9 +136,13 @@ class VideoRecorder(private val context: Context) {
     private fun drain(encoder: MediaCodec, waitUs: Long = 0): Boolean {
         while (true) {
             val output = encoder.dequeueOutputBuffer(info, waitUs)
-            if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { soundFormat = encoder.outputFormat; continue }
+            if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) { soundFormat = encoder.outputFormat; soundConfig = encoder.outputFormat.getByteBuffer("csd-0")?.let { b -> ByteArray(b.remaining()).also { b.get(it) } }; continue }
             if (output < 0) return false
             val last = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) tap?.let { t ->
+                val packet = ByteArray(info.size).also { encoder.getOutputBuffer(output)!!.duplicate().apply { position(info.offset) }.get(it) }
+                soundConfig?.let { t.sound(packet, info.presentationTimeUs, it) }
+            }
             val p = piece
             val time = info.presentationTimeUs - (p?.startUs ?: 0)
             if (p != null && info.size > 0 && p.sound >= 0 && time > p.lastSoundUs && time >= 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
@@ -184,7 +190,8 @@ class VideoRecorder(private val context: Context) {
 
     private fun fail(e: Exception) {
         Log.e(TAG, "recording failed", e)
-        failure = "Запись прервалась, проверьте свободное место"
+        // Whoever watches it live goes on watching.
+        if (tap != null) { keep = false; lost = true } else failure = "Запись прервалась, проверьте свободное место"
         finishPiece()
     }
 

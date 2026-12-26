@@ -23,7 +23,7 @@ import com.davnozdu.openvision.AssistantState
 class Actions(
     val power: () -> Unit, val tap: () -> Unit, val picture: () -> Unit, val record: () -> Unit, val translate: () -> Unit,
     val camera: () -> Unit, val viewfinder: () -> Unit, val register: () -> Unit, val cameraAccess: () -> Unit,
-    val meeting: () -> Unit, val soundAccess: () -> Unit,
+    val meeting: () -> Unit, val soundAccess: () -> Unit, val onAir: () -> Unit,
 )
 
 data class GlassesStatus(val ready: Boolean, val text: String)

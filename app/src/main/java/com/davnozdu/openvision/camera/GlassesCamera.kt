@@ -159,6 +159,15 @@ class GlassesCamera(
         wifi
     }
 
+    /** Waits for Wi-Fi first, so that the very first frame is a sharp one. false: there is no Wi-Fi, and the video goes over Bluetooth. */
+    suspend fun openSharp(onStream: (Stream) -> Unit): Boolean = lock.withLock {
+        checkAccess()
+        val link = WifiLink.open(connect())
+        if (link != null) bluetoothUntil = 0 else quick = true
+        try { ensureStreaming(onStream) } finally { quick = false; link?.close() }
+        link != null
+    }
+
     /** Raises Wi-Fi while the Bluetooth video runs, then starts the video anew over it; the picture stands still for a moment. false: nothing has changed. */
     suspend fun sharpen(onStream: (Stream) -> Unit): Boolean {
         val current = lock.withLock { session } ?: return false
@@ -306,6 +315,7 @@ class GlassesCamera(
             val format = stream.javaClass.getDeclaredField("videoFormat").apply { isAccessible = true }.get(stream)!!
             fun set(name: String, value: Int) = format.javaClass.getDeclaredField(name).apply { isAccessible = true }.setInt(format, value)
             set("bitRate", bitrate)
+            wish?.let { scope.launch(Dispatchers.Default) { withTimeoutOrNull(2 * CONNECT_MS) { VideoTuning.apply(stream, it) } } }
             if (!wifi || quick || SystemClock.elapsedRealtime() < bluetoothUntil) return
             val manager = stream.javaClass.getDeclaredField("connectivityManager").apply { isAccessible = true }.get(stream)!!
             val lifecycle = manager.javaClass.getDeclaredField("lifecycle").apply { isAccessible = true }.get(manager)!!
@@ -430,6 +440,9 @@ class GlassesCamera(
         @Volatile var size: Pair<Int, Int>? = null
         /** Another number of frames, for measuring too. */
         @Volatile var rate = 0
+        /** What is asked of the glasses past the SDK, see [VideoTuning]; null: nothing. */
+        @Volatile private var wish: VideoTuning.Wish? = null
+        fun wish(steady: Int, filmed: Int) { wish = if (steady in 1..4) VideoTuning.Wish(steady, filmed) else null }
         /** After a failure Wi-Fi is left alone for a while: waiting for it takes 15 seconds. */
         @Volatile private var bluetoothUntil = 0L
         private const val WIFI_AGAIN_MS = 5 * 60_000L

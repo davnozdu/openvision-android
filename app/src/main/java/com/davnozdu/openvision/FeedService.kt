@@ -150,7 +150,9 @@ class FeedService : LifecycleService() {
         out = DataOutputStream(client.getOutputStream().buffered(1 shl 16))
         try {
             val began = SystemClock.elapsedRealtime()
-            val quick = glasses.openQuickly(::pass)
+            val sharp = Settings(this).sharpAtOnce && glasses.openSharp(::pass)
+            // Should there be no Wi-Fi now, the video runs already, and it is tried once more meanwhile.
+            val quick = !sharp && glasses.openQuickly(::pass)
             Log.i(TAG, "video ${if (quick) "over Bluetooth" else "at once over Wi-Fi"} after ${SystemClock.elapsedRealtime() - began} ms")
             if (quick) better = lifecycleScope.launch {
                 try { Log.i(TAG, "${if (glasses.sharpen(::pass)) "sharp" else "not sharper, no Wi-Fi"} after ${SystemClock.elapsedRealtime() - began} ms") } catch (e: CameraException) { Log.w(TAG, "not sharper", e) }

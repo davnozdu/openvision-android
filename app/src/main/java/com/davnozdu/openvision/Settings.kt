@@ -69,11 +69,25 @@ class Settings(context: Context) {
     var cameraApps: Set<String>
         get() = if (cameraFile.exists()) cameraFile.readLines().filter { it.isNotBlank() }.toSet() else CAMERA_APPS.first().second.toSet()
         set(v) = cameraFile.writeText(v.joinToString("\n", postfix = "\n"))
+    /** ChatGPT and Gemini get the sharp video over Wi-Fi from the first frame, which then comes some seconds later; otherwise the Bluetooth one first. */
+    var sharpAtOnce by flag("sharp_at_once", true)
     /** Photos show the lower middle of what the wide lens sees; otherwise all of it. */
     var closePhoto by flag("close_photo", false)
     val photoCloser get() = if (closePhoto) 1.5f else 1f
     /** Recordings in 1080×1920 at 24 frames instead of 720×1280 at 30. */
     var sharpVideo by flag("sharp_video", false)
+    /** Where a live broadcast goes, see [LIVE]. Each service has a key of its own. */
+    var liveService by text("live_service", LIVE.first().id)
+    var liveAddress by text("live_address", "")
+    var liveKey: String
+        get() = secret("live_key_$liveService")
+        set(v) = keep("live_key_$liveService", v)
+    val liveUrl get() = LIVE.firstOrNull { it.id == liveService }?.url.orEmpty().ifEmpty { liveAddress }
+    val liveReady get() = liveKey.isNotEmpty() && com.davnozdu.openvision.live.Rtmp.server(liveUrl) != null
+    /** The broadcast is recorded into the gallery as well. */
+    var liveKeep by flag("live_keep", true)
+    /** HEVC as it comes from the glasses, without turning it into H.264. */
+    var liveHevc by flag("live_hevc", false)
     /** Whom two and three taps on the temple call, see [GestureService]. */
     var twoTaps by text("two_taps", "player")
     var threeTaps by text("three_taps", "gemini")
@@ -112,6 +126,9 @@ class Settings(context: Context) {
         val CAMERA_APPS = listOf("ChatGPT" to listOf("com.openai.chatgpt"), "Gemini" to listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox"),
             // Video calls: off until they are chosen.
             "Telegram" to listOf("org.telegram.messenger"), "WhatsApp" to listOf("com.whatsapp", "com.whatsapp.w4b"), "Google Meet" to listOf("com.google.android.apps.tachyon"), "Instagram" to listOf("com.instagram.android"))
+        /** Services for a live broadcast; an empty address is the owner's own server. */
+        class Live(val id: String, val title: String, val url: String)
+        val LIVE = listOf(Live("youtube", "YouTube", "rtmps://a.rtmps.youtube.com:443/live2"), Live("twitch", "Twitch", "rtmps://ingest.global-contribute.live-video.net:443/app"), Live("own", "Свой сервер", ""))
         val PROVIDERS = listOf(
             Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
             Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),

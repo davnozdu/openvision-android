@@ -62,6 +62,7 @@ class AssistantService : LifecycleService() {
             TAP -> assistant?.tap()
             CALL -> assistant?.call()
             RECORD -> assistant?.record(!Assistant.state.value.recording)
+            ON_AIR -> assistant?.onAir(Assistant.state.value.onAir.isEmpty())
             CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
             MEETING -> assistant?.meeting(!Assistant.state.value.meeting)
             REMIND -> assistant?.remind(intent.getStringExtra(TEXT).orEmpty())
@@ -184,7 +185,7 @@ class AssistantService : LifecycleService() {
         speaker?.close()
         listener?.stop(wait = false)
         route?.close()
-        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "") }
+        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "", onAir = "") }
         super.onDestroy()
     }
 
@@ -203,6 +204,7 @@ class AssistantService : LifecycleService() {
         private const val CALL = "call"
         private const val TRANSLATE = "translate"
         private const val RECORD = "record"
+        private const val ON_AIR = "on_air"
         private const val CAMERA = "camera"
         private const val MEETING = "meeting"
         private const val REMIND = "remind"
@@ -232,6 +234,7 @@ class AssistantService : LifecycleService() {
         fun tap(context: Context) { context.startService(intent(context, TAP)) }
         fun translate(context: Context) { context.startService(intent(context, TRANSLATE)) }
         fun record(context: Context) { context.startService(intent(context, RECORD)) }
+        fun onAir(context: Context) { context.startService(intent(context, ON_AIR)) }
         fun camera(context: Context) { context.startService(intent(context, CAMERA)) }
         fun meeting(context: Context) { context.startService(intent(context, MEETING)) }
         fun remind(context: Context, text: String) { context.startService(intent(context, REMIND).putExtra(TEXT, text)) }

@@ -42,7 +42,9 @@
 **В разработке**
 - Камера очков в видеозвонках Telegram, WhatsApp, Google Meet и Instagram: переключатели есть, на звонках ещё не проверено.
 - Чтобы на «Hey Meta» помощник Meta молчал: сделано, на телефоне ещё не проверено.
-- Выбор помощника голосом, прямые трансляции.
+- Прямой эфир на YouTube, Twitch или свой сервер RTMP («Начни эфир», «Закончи эфир»): сделано, с очками ещё не проверено.
+- Выбор помощника голосом.
+- Видео 1080×1920 при 30 кадрах в секунду.
 
 ## Какой ИИ отвечает
 
@@ -100,4 +102,4 @@
 
 Проект сделан по образцу [OpenVision](https://github.com/rayl15/OpenVision) для iOS, код написан заново.
 
-Приложение распространяется под GPL-3.0, потому что использует распознавание речи [tinyasr](https://github.com/dkaraush/tinyasr) под той же лицензией. Движок озвучки xreal-tts и движок маленькой модели [llama.cpp](https://github.com/ggml-org/llama.cpp) под MIT. Голоса Silero TTS под CC BY-NC-SA 4.0, то есть только для некоммерческого использования. Meta Wearables DAT под условиями Meta.
+Приложение распространяется под GPL-3.0, потому что использует распознавание речи [tinyasr](https://github.com/dkaraush/tinyasr) под той же лицензией. Движок озвучки xreal-tts и движок маленькой модели [llama.cpp](https://github.com/ggml-org/llama.cpp) под MIT. Голоса Silero TTS под CC BY-NC-SA 4.0, то есть только для некоммерческого использования. Прямой эфир (папка `live`) переделан из [Visor](https://github.com/macedonga/visor), автор macedonga, под [AGPL-3.0](docs/licenses/AGPL-3.0.txt): эти файлы остаются под ней. Meta Wearables DAT под условиями Meta.

@@ -29,6 +29,7 @@ class HevcView(private val surface: Surface) : AutoCloseable {
                 codec = it
                 val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, width, height)
                 format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                format.setInteger(MediaFormat.KEY_PRIORITY, 0)
                 it.configure(format, surface, null, 0)
                 it.start()
             }

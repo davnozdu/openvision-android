@@ -8,12 +8,12 @@ data class Lesson(val phrase: String, val command: String, val agreed: Int = 0, 
     companion object { const val ENOUGH = 3 }
 }
 
-/** Learns simple commands from their owner. Those with particulars, like a call or an entry in the calendar, are different every
+/** Learns simple commands from their owner. A live broadcast is not among them: only its own exact words begin it. Those with particulars, like a call or an entry in the calendar, are different every
  * time and are never learnt: [Slots] understands them. */
 object Learned {
     private const val MOST = 300
 
-    private val fixed: Map<String, Understood> = VoiceCommand.entries.filter { it != VoiceCommand.STOP && it != VoiceCommand.END }.associate { it.name to Understood(voice = it) } +
+    private val fixed: Map<String, Understood> = VoiceCommand.entries.filter { it != VoiceCommand.STOP && it != VoiceCommand.END && it != VoiceCommand.ON_AIR && it != VoiceCommand.OFF_AIR }.associate { it.name to Understood(voice = it) } +
         listOf("PHOTO", "TIME", "DATE", "BATTERY", "PLACE", "MISSED", "SMS", "TODAY", "TOMORROW").associateWith { Understood(local = LocalCommand.alike(it)) } +
         mapOf("PHOTO_PHONE" to LocalCommand.Photo(true), "PHOTO_GLASSES" to LocalCommand.Photo(false), "AFTER_TOMORROW" to LocalCommand.Calendar(2),
             "TORCH_ON" to LocalCommand.Torch(true), "TORCH_OFF" to LocalCommand.Torch(false), "PLAY" to LocalCommand.Media("play"), "PAUSE" to LocalCommand.Media("pause"),

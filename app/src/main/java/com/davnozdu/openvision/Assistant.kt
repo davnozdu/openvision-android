@@ -8,6 +8,8 @@ import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.CameraSource
 import com.davnozdu.openvision.camera.Photo
 import com.davnozdu.openvision.camera.VideoRecorder
+import com.davnozdu.openvision.live.AvcTranscoder
+import com.davnozdu.openvision.live.Broadcast
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
@@ -63,6 +65,8 @@ data class Line(val fromUser: Boolean, val text: String, val media: List<String>
 data class AssistantState(
     val stage: Stage = Stage.OFF, val live: String = "", val lines: List<Line> = emptyList(),
     val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val recording: Boolean = false, val meeting: Boolean = false, val error: String = "",
+    /** What the live broadcast is doing, for the screen; empty: there is none. */
+    val onAir: String = "",
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -106,6 +110,9 @@ class Assistant(
     private var startedAt = System.currentTimeMillis()
     private var lastLineAt = 0L
     @Volatile private var recorder: VideoRecorder? = null
+    /** The live broadcast; it always goes through [recorder]. */
+    private var broadcast: Broadcast? = null
+    private var airing: Job? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
 
@@ -209,6 +216,7 @@ class Assistant(
 
     fun close() {
         answer?.cancel(); window?.cancel(); cameraIdle?.cancel()
+        endBroadcast()
         camera.stopRecording()
         recorder?.finish()
         camera.close()
@@ -250,6 +258,57 @@ class Assistant(
         }
     }
 
+    /** Shows everybody what the glasses see. Begins only at its own exact words or the button: never by a guess and never by the AI. */
+    fun onAir(on: Boolean) {
+        interrupt()
+        run(VIDEO_MS + AIR_MS) {
+            if (!on) { if (broadcast == null) say("Эфир не идёт.") else sayRecorded(); return@run }
+            if (broadcast != null) { say("Эфир уже идёт."); return@run }
+            if (recorder != null) { say("Сначала остановите запись."); return@run }
+            if (!settings.liveReady) { say("Сначала впишите ключ трансляции: Настройки, Прямой эфир."); return@run }
+            cameraIdle?.cancel()
+            // H.264 needs half as much again for the same picture.
+            val rate = GlassesCamera.wifiBitrate.let { if (settings.liveHevc) it else minOf(6_000_000, it * 3 / 2) }
+            val live = Broadcast(scope, settings.liveUrl, settings.liveKey, settings.liveHevc, if (settings.sharpVideo) 24 else 30, rate, ::AvcTranscoder)
+            val fresh = VideoRecorder(context, settings.liveKeep, live)
+            fresh.onHeadsetNeeded = { scope.launch { if (recorder === fresh) microphone(true) } }
+            broadcast = live
+            recorder = fresh
+            state.update { it.copy(recording = settings.liveKeep, onAir = "Включаю камеру для эфира…") }
+            try {
+                film(fresh)
+                live.start()
+                val came = withTimeoutOrNull(AIR_MS) { live.state.first { it.phase == Broadcast.Phase.LIVE || it.phase == Broadcast.Phase.FAILED } } ?: live.state.value
+                if (came.phase != Broadcast.Phase.LIVE) throw CameraException("Эфир не начался. " + came.problem.ifEmpty { "Сервер не отвечает" })
+                airing = scope.launch { live.state.collect { follow(live, it) } }
+                say("Вы в эфире.")
+            } catch (e: Exception) {
+                withContext(NonCancellable) { stopRecording() }
+                throw e
+            }
+        }
+    }
+
+    private fun follow(live: Broadcast, now: Broadcast.State) {
+        if (broadcast !== live) return
+        state.update { it.copy(onAir = when (now.phase) {
+            Broadcast.Phase.LIVE -> "Вы в эфире" + if (now.kbps > 0) ", ${now.kbps} кбит/с" else ""
+            Broadcast.Phase.ENDED -> ""
+            else -> "Связь с эфиром прервалась, подключаюсь снова"
+        }) }
+        // Another job says it: this one ends with the broadcast.
+        if (now.phase == Broadcast.Phase.FAILED) scope.launch { if (broadcast === live) run { say("Эфир прервался. ${now.problem}."); sayRecorded() } }
+    }
+
+    private fun endBroadcast(): Boolean {
+        val live = broadcast ?: return false
+        broadcast = null
+        airing?.cancel(); airing = null
+        live.stop()
+        state.update { it.copy(onAir = "") }
+        return true
+    }
+
     /** The link may break on a walk: go on in a new file, unless it breaks at once again. */
     private suspend fun film(current: VideoRecorder) {
         val began = SystemClock.elapsedRealtime()
@@ -279,10 +338,12 @@ class Assistant(
     private suspend fun stopRecording(): String {
         val current = recorder ?: return "Запись не идёт."
         recorder = null
+        val wasLive = endBroadcast()
         camera.stopRecording()
         state.update { it.copy(recording = false, cameraOn = false) }
         val files = withContext(NonCancellable + Dispatchers.IO) { current.finish() }
         filmed = current.files.map { it.toString() }
+        if (wasLive) return if (current.lost) "Эфир закончен, но запись сохранилась не вся." else if (files > 0) "Эфир закончен, видео в галерее." else "Эфир закончен."
         return current.failure ?: if (files > 0 && current.lost) "Видео сохранено, но часть записи пропала." else if (files > 0) "Видео сохранено в галерею." else "Видео не записалось, очки не прислали картинку."
     }
 
@@ -452,6 +513,8 @@ class Assistant(
             VoiceCommand.MEETING_OFF -> { meeting(false); return }
             VoiceCommand.RECORD -> { record(true); return }
             VoiceCommand.RECORD_STOP -> { record(false); return }
+            VoiceCommand.ON_AIR -> { onAir(true); return }
+            VoiceCommand.OFF_AIR -> { onAir(false); return }
             null -> Unit
         }
         line(true, text)
@@ -1005,6 +1068,8 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val PHONE_MS = 5_000L
         /** The camera of the glasses comes up over Wi-Fi, or then over Bluetooth. */
         private const val VIDEO_MS = 30_000L
+        /** For the server of a live broadcast to take it, with a second try. */
+        private const val AIR_MS = 25_000L
         private const val THINKING_MS = 4_000L
         private const val SUMMARY_MS = 120_000L
         private const val PHOTO_MS = 5_000L

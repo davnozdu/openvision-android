@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -99,6 +99,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.ROOT -> Root(settings, glasses, open, actions)
                 Page.AI -> Ai(settings)
                 Page.GLASSES -> Glasses(settings, glasses, actions)
+                Page.LIVE -> Live(settings)
                 Page.TALK -> Talk(settings)
                 Page.SOUND -> Sound(settings)
                 Page.GESTURES -> Gestures(settings)
@@ -116,7 +117,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS && page != Page.LIVE) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -141,6 +142,8 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Title("Устройства")
     Card {
         Item(Icons.Glasses, "Очки", if (glasses.ready) "Подключены" else "Не подключены", !glasses.ready) { open(Page.GLASSES) }
+        Divider()
+        Item(Icons.OnAir, "Прямой эфир", if (settings.liveReady) Settings.LIVE.first { it.id == settings.liveService }.title else "Нет ключа") { open(Page.LIVE) }
         Divider()
         Item(Icons.Viewfinder, "Видоискатель", "ChatGPT, Gemini", onClick = actions.viewfinder)
     }
@@ -202,6 +205,37 @@ private fun Update(settings: Settings) {
 }
 
 @Composable
+private fun Live(settings: Settings) {
+    var service by remember { mutableStateOf(settings.liveService) }
+    Card {
+        Settings.LIVE.forEachIndexed { i, s ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().selectable(service == s.id, role = Role.RadioButton) { settings.liveService = s.id; service = s.id }.heightIn(min = 60.dp).padding(horizontal = 16.dp),
+                Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(s.title)
+                if (service == s.id) Icon(Icons.Check, null, tint = Palette.Accent)
+            }
+        }
+    }
+    key(service) {
+        if (service == "own") Field("Адрес, например rtmp://сервер/live", settings.liveAddress) { settings.liveAddress = it.trim() }
+        Field("Ключ трансляции", settings.liveKey, secret = true) { settings.liveKey = it }
+    }
+    Note(when (service) {
+        "youtube" -> "Ключ: YouTube Studio → Создать → Начать трансляцию. Там же выбирается, кто её увидит. Первое включение трансляций YouTube может разрешить только через сутки."
+        "twitch" -> "Ключ: Twitch → Панель управления автора → Настройки → Трансляция. Эфир сразу виден всем."
+        else -> "Подойдёт любой сервер RTMP или RTMPS. Без RTMPS видео и ключ идут по сети открыто."
+    })
+    Card {
+        Toggle("Сохранять эфир в галерею", settings.liveKeep) { settings.liveKeep = it }
+        Divider()
+        Toggle("Отправлять HEVC без перекодирования", settings.liveHevc) { settings.liveHevc = it }
+    }
+    Note("HEVC: картинка лучше при том же потоке, и телефон меньше греется. YouTube его принимает, Twitch и многие серверы нет: для них оставьте выключенным.")
+    Note("Скажите «Начни эфир» и «Закончи эфир» или дважды нажмите кнопку «Эфир» на главном экране. «Рая» скажет «Вы в эфире», когда сервер примет видео. Всё, что видят и слышат очки, уходит зрителям, и её голос тоже может быть слышен. Размер картинки такой же, как у записи: Очки → «Чёткое видео».")
+}
+
+@Composable
 private fun Ai(settings: Settings) {
     var provider by remember { mutableStateOf(settings.providerId) }
     Card {
@@ -240,6 +274,8 @@ private fun Glasses(settings: Settings, glasses: GlassesStatus, actions: Actions
         }
     }
     Note("Пока очки надеты, эти приложения видят через них вместо задней камеры телефона. Очки сняты: работает обычная камера. После переключения перезапустите приложение. Нужен root и модуль «Рая: камера для ИИ».")
+    Card { Toggle("ИИ сразу видит чётко", settings.sharpAtOnce) { settings.sharpAtOnce = it } }
+    Note("ChatGPT и Gemini получают видео 1080×1920 с первого кадра, но картинка появится на несколько секунд позже: сначала включается Wi-Fi очков. Выключено: картинка быстрее, но сначала размытая.")
     OutlinedButton(actions.soundAccess, Modifier.fillMaxWidth(), enabled = glasses.ready) { Text("Чистый звук для видео") }
     Note("Разрешает брать звук видео прямо с микрофонов очков, 48 кГц. Без этого звук идёт как в телефонном звонке.")
     Card { Toggle("Снимок ближе", settings.closePhoto) { settings.closePhoto = it } }
@@ -468,7 +504,7 @@ private fun Talk(settings: Settings) {
     Title("Команды голосом")
     Card {
         val commands = listOf("Стоп" to "прервать ответ", "Включи камеру" to "видеть при каждом вопросе", "Начни запись" to "видео в галерею",
-            "Останови запись" to "сохранить видео", "Включи переводчик" to "переводить собеседника", "Начни конспект" to "записывать встречу", "Закончи конспект" to "сводка в заметки", "Новый разговор" to "забыть сказанное")
+            "Останови запись" to "сохранить видео", "Начни эфир" to "прямая трансляция", "Закончи эфир" to "остановить трансляцию", "Включи переводчик" to "переводить собеседника", "Начни конспект" to "записывать встречу", "Закончи конспект" to "сводка в заметки", "Новый разговор" to "забыть сказанное")
         commands.forEachIndexed { i, c ->
             if (i > 0) Divider()
             Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), Arrangement.SpaceBetween) { Text(c.first); Text(c.second, color = Palette.Muted) }

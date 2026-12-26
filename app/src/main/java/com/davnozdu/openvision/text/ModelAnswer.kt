@@ -22,6 +22,8 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
         VoiceCommand.NEW_CHAT -> "начать новый разговор"
         VoiceCommand.LOUDER -> "громче"
         VoiceCommand.QUIETER -> "тише"
+        VoiceCommand.ON_AIR -> "начать прямой эфир"
+        VoiceCommand.OFF_AIR -> "закончить прямой эфир"
         null -> when (local) {
             is LocalCommand.Photo -> (if (local.fine) "сделать качественное фото" else "сделать фото") + when (local.phone) { true -> " телефоном"; false -> " очками"; null -> "" }
             LocalCommand.Time -> "сказать время"

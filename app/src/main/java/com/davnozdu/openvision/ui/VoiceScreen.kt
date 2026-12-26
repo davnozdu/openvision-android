@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,7 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.davnozdu.openvision.AssistantState
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.Stage
+import kotlinx.coroutines.delay
 
 @Composable
 fun VoiceScreen(state: AssistantState, glasses: GlassesStatus, actions: Actions, openSettings: (Page) -> Unit) {
@@ -71,10 +74,18 @@ fun VoiceScreen(state: AssistantState, glasses: GlassesStatus, actions: Actions,
         if (state.lines.isNotEmpty()) LastWords(state)
         Spacer(Modifier.weight(.3f))
         if (on) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            Round(Icons.Camera, "Камера", state.cameraOn, actions.camera)
-            Round(Icons.Video, "Запись", state.recording, actions.record, Palette.Record)
-            Round(Icons.Translate, "Перевод", state.translating, actions.translate)
-            Round(Icons.Picture, "Картинка", false, actions.picture)
+            val part = Modifier.weight(1f)
+            Round(Icons.Camera, "Камера", state.cameraOn, actions.camera, part)
+            Round(Icons.Video, "Запись", state.recording, actions.record, part, Palette.Record)
+            if (settings.liveReady || state.onAir.isNotEmpty()) {
+                // A stray touch must not show the whole world what is in front of the owner.
+                var sure by remember { mutableStateOf(false) }
+                LaunchedEffect(sure) { if (sure) { delay(3000); sure = false } }
+                val live = state.onAir.isNotEmpty()
+                Round(Icons.OnAir, if (live) "В эфире" else if (sure) "Начать?" else "Эфир", live || sure, { if (live || sure) { sure = false; actions.onAir() } else sure = true }, part, Palette.Record)
+            }
+            Round(Icons.Translate, "Перевод", state.translating, actions.translate, part)
+            Round(Icons.Picture, "Картинка", false, actions.picture, part)
         } else Pill(actions.viewfinder) {
             Icon(Icons.Viewfinder, null, Modifier.size(20.dp), Palette.Accent)
             Text("Видоискатель для ChatGPT и Gemini", style = MaterialTheme.typography.labelLarge)
@@ -97,6 +108,7 @@ private fun hint(state: AssistantState, settings: Settings): String {
     return when {
         state.error.isNotEmpty() -> state.error
         state.live.isNotEmpty() -> state.live
+        state.onAir.isNotEmpty() -> state.onAir
         state.meeting -> "Скажите «Закончи конспект», когда закончите"
         state.stage == Stage.OFF -> "Нажмите на сферу, чтобы включить помощника"
         state.stage == Stage.WAITING -> if (settings.alwaysListen) "Скажите «$call» или нажмите на сферу" else "Нажмите на очки или на сферу и спрашивайте"
@@ -124,8 +136,8 @@ private fun Pill(onClick: () -> Unit, content: @Composable () -> Unit) = Row(
     Arrangement.spacedBy(8.dp), Alignment.CenterVertically) { content() }
 
 @Composable
-private fun Round(icon: ImageVector, title: String, active: Boolean, onClick: () -> Unit, color: Color = Palette.Accent) = Column(
-    Modifier.width(76.dp).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Switch, onClick = onClick).padding(vertical = 6.dp),
+private fun Round(icon: ImageVector, title: String, active: Boolean, onClick: () -> Unit, modifier: Modifier, color: Color = Palette.Accent) = Column(
+    modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Switch, onClick = onClick).padding(vertical = 6.dp),
     Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
     Box(Modifier.size(52.dp).background(if (active) color else Palette.Card, CircleShape).border(1.dp, if (active) color else Palette.Line, CircleShape), Alignment.Center) {
         Icon(icon, null, tint = if (active) Palette.Back else Palette.Accent)
