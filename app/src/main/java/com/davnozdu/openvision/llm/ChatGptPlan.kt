@@ -195,12 +195,12 @@ class ChatGptPlan(private val settings: Settings) {
 }
 
 /** The same talk as [LlmClient], in the only form that the plan takes: the Responses API, streamed and stored nowhere. */
-class PlanClient(private val plan: ChatGptPlan, private val model: String, private val thinking: String = "low") : Model {
+class PlanClient(private val plan: ChatGptPlan, private val model: String, private val thinking: String = "low", private val deep: Boolean = false) : Model {
     override suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply {
         val name = model.ifBlank { first() }
         while (true) {
             val effort = Responses.effort(thinking) { "$name/$it" in refused || it == "none" && Responses.alwaysThinks(name) }
-            try { return ask(Responses.request(name, messages, tools, SEARCH !in refused, effort), onText) } catch (e: PlanException) {
+            try { return ask(Responses.request(name, messages, tools, SEARCH !in refused, effort, if (deep) "medium" else "low"), onText) } catch (e: PlanException) {
                 Log.w("ChatGptPlan", "refused: ${e.message}")
                 val why = e.message.orEmpty()
                 // Not every model can think as briefly as asked, and not every account may search. It is remembered, not asked each time.
@@ -217,8 +217,8 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
 
     /** The model for a talk aloud, where a quick answer matters most. Asking for the list before every question would only cost time. */
     private suspend fun first(): String {
-        offered?.takeIf { it.first == plan.email }?.let { return it.second }
-        return Responses.quick(models()) ?: throw LlmException("План ChatGPT не предложил ни одной модели")
+        val names = offered?.takeIf { it.first == plan.email }?.second ?: models()
+        return (if (deep) Responses.clever(names) else Responses.quick(names)) ?: throw LlmException("План ChatGPT не предложил ни одной модели")
     }
 
     /** While the question is still being spoken: a fresh token, the model's name and an open connection. */
@@ -227,8 +227,8 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
     private companion object {
         const val SEARCH = "web_search"
         val refused: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-        /** Whose plan it is and the quick model of it. */
-        @Volatile var offered: Pair<String, String>? = null
+        /** Whose plan it is and the models of it. */
+        @Volatile var offered: Pair<String, List<String>>? = null
     }
 
     private suspend fun ask(body: JSONObject, onText: suspend (String) -> Unit) = signed { key ->
@@ -269,7 +269,7 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
             val list = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).getJSONArray("models")
             (0 until list.length()).map(list::getJSONObject).filter { it.optString("visibility") == "list" }.map { it.getString("slug") }
         }
-    }.also { names -> Responses.quick(names)?.let { offered = plan.email to it } }
+    }.also { names -> if (names.isNotEmpty()) offered = plan.email to names }
 
     /** A token may be withdrawn before its time: it is renewed once. */
     private suspend fun <T> signed(call: suspend (String) -> T): T =
@@ -306,10 +306,14 @@ object Responses {
     /** By OpenAI's documentation Astra and Sol refuse to answer without thinking, Terra and Luna do not. */
     fun alwaysThinks(model: String) = "astra" in model || "sol" in model
 
+    /** Sol thinks well and does not take as long as Astra. */
+    fun clever(models: List<String>): String? = listOf("sol", "astra").firstNotNullOfOrNull { kind -> models.firstOrNull { kind in it } } ?: models.firstOrNull()
+    fun light(model: String) = listOf("terra", "luna", "mini").any { it in model }
+
     /** Terra is the fast one with clear, natural language and good eyes; the list itself begins with the slowest. */
     fun quick(models: List<String>): String? = listOf("terra", "luna", "mini").firstNotNullOfOrNull { kind -> models.firstOrNull { kind in it } } ?: models.firstOrNull()
 
-    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?, ownSearch: Boolean = true, effort: String? = "low"): JSONObject {
+    fun request(model: String, messages: List<JSONObject>, tools: JSONArray?, ownSearch: Boolean = true, effort: String? = "low", search: String = "low"): JSONObject {
         val input = JSONArray()
         val orders = StringBuilder()
         for (m in messages) when (m.getString("role")) {
@@ -338,7 +342,7 @@ object Responses {
             }
             // The plan takes functions only in a group.
             val all = JSONArray().put(JSONObject().put("type", "namespace").put("name", GROUP).put("description", "Возможности очков и телефона.").put("tools", list))
-            if (ownSearch) all.put(JSONObject().put("type", SEARCH).put("search_context_size", "low"))
+            if (ownSearch) all.put(JSONObject().put("type", SEARCH).put("search_context_size", search))
             body.put("tools", all)
         }
         return body

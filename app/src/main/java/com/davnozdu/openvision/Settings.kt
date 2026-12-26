@@ -6,6 +6,7 @@ import com.davnozdu.openvision.llm.Health
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.llm.Model
 import com.davnozdu.openvision.llm.PlanClient
+import com.davnozdu.openvision.llm.Responses
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -54,9 +55,30 @@ class Settings(context: Context) {
         set(v) = prefs.edit().putString("spares", v.joinToString(",")).apply()
     val health = Health({ prefs.getString("resting", null).orEmpty() }, { prefs.edit().putString("resting", it).apply() })
     private fun client(id: String): Model = if (id == "chatgpt") PlanClient(ChatGptPlan(this), model(id), thinking) else LlmClient(url(id), key(id), model(id))
+    /** Of one service the quick model for a [deep] = false question and the clever one for the rest. What has only one model, answers with it. */
+    private fun client(id: String, deep: Boolean): Model {
+        val mine = model(id)
+        if (id == "chatgpt") return if (deep) PlanClient(ChatGptPlan(this), if (Responses.light(mine)) "" else mine, if (thinking == "high") thinking else "medium", true)
+            else PlanClient(ChatGptPlan(this), if (Responses.light(mine)) mine else "", "none")
+        val name = if (deep) prefs.getString("deep_$id", null)?.ifBlank { null } ?: if (id == "gemini" && "lite" in mine) "gemini-flash-latest" else mine
+            else if (id == "claude" && ("sonnet" in mine || "opus" in mine)) "claude-haiku-5-5" else mine
+        return LlmClient(url(id), key(id), name)
+    }
+    /** The owner's own choice for hard questions; empty: the usual one. */
+    var deepModel: String
+        get() = prefs.getString("deep_$providerId", null).orEmpty()
+        set(v) = prefs.edit().putString("deep_$providerId", v.trim()).apply()
+    /** The model is chosen for each question, see [com.davnozdu.openvision.text.Weight]. */
+    var byWeight by flag("by_weight", true)
     /** The chosen one alone, for its own page in the settings. */
     fun chosen(): Model = client(providerId)
-    fun client(): Model = Chain(((if (providerId == "custom" || answers(providerId)) listOf(providerId) else emptyList()) + spares).ifEmpty { listOf(providerId) }.map { Chain.Link(it, client(it)) }, health) { android.util.Log.i("Chain", it) }
+    /** A hard question goes first to ChatGPT's plan, when it is among those who answer: it is paid for already, and the others cost by the word. */
+    fun client(deep: Boolean? = null): Model {
+        val weighed = deep?.takeIf { byWeight }
+        val row = ((if (providerId == "custom" || answers(providerId)) listOf(providerId) else emptyList()) + spares).ifEmpty { listOf(providerId) }
+        return Chain((if (weighed == true) row.sortedBy { it != "chatgpt" } else row).map { Chain.Link(it, if (weighed == null) client(it) else client(it, weighed)) },
+            health, if (weighed == true) Chain.DEEP_MS else Chain.PATIENCE_MS) { android.util.Log.i("Chain", it) }
+    }
     /** How long ChatGPT thinks before it answers: none, low, medium or high. */
     var thinking by text("thinking", "low")
     /** The small model for commands, when there is one, see [com.davnozdu.openvision.llm.CommandModel]. */
@@ -138,8 +160,9 @@ class Settings(context: Context) {
     var alwaysListen by flag("always_listen", false)
     /** Any words of the owner end an answer, not only «стоп» and the name. */
     var bargeIn by flag("barge_in", true)
-    /** After an answer the next question needs no call, as long as the talk is on the screen. */
+    /** After an answer the next question needs no call. */
     var goOn by flag("go_on", true)
+    var goOnSeconds by number("go_on_seconds", 12)
     /** The talk is seen in a small window over the other apps. */
     var panel by flag("panel", true)
     var glassesMic by flag("glasses_mic", true)

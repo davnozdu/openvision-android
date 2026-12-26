@@ -156,6 +156,9 @@ class Tools(private val context: Context, private val settings: Settings) {
                 Learned.choice.filter { !it.first.startsWith("PHOTO") }.joinToString("; ") { "${it.first} ${it.second}" })
             .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("name", JSONObject().put("type", "string")
                 .put("enum", JSONArray(Learned.choice.map { it.first }.filter { !it.startsWith("PHOTO") })))).put("required", JSONArray(listOf("name"))))).toString()
+        /** Only for the quick AI: with this it hands a question on. */
+        const val DEEPER = "think_deeper"
+        val HANDING: JSONObject get() = JSONObject("""{"type":"function","function":{"name":"$DEEPER","description":"Передать вопрос более умной модели, которая размышляет и ищет в нескольких источниках. Вызывай сразу и молча, если нужен разбор, сравнение, анализ, редкие знания, или ты не уверен в ответе. Для простых вопросов и команд не вызывай.","parameters":{"type":"object","properties":{}}}}""")
         val LIST = JSONArray("""[
 {"type":"function","function":{"name":"take_photo","description":"Сделать снимок и увидеть то, на что смотрит пользователь. Снимают очки, а если они не подключены, телефон.","parameters":{"type":"object","properties":{"camera":{"type":"string","enum":["phone"],"description":"Только если пользователь сам попросил снять телефоном"},"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"}},"required":[]}}},
 {"type":"function","function":{"name":"open_app","description":"Открыть приложение на экране телефона. Только если пользователь просит открыть или запустить его.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Название, как оно подписано на телефоне: Telegram, WhatsApp, Discord"}},"required":["name"]}}},

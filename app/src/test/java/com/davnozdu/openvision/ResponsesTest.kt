@@ -47,6 +47,7 @@ class ResponsesTest {
         assertEquals("gpt-6.1-terra", Responses.quick(listOf("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")))
         assertEquals("gpt-6.3-astra", Responses.quick(listOf("gpt-6.3-astra", "gpt-6.2-sol")))
         assertEquals(null, Responses.quick(emptyList()))
+        assertEquals("gpt-6.2-sol", Responses.clever(listOf("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")))
         assertEquals(true, Responses.alwaysThinks("gpt-6.2-sol"))
         assertEquals(false, Responses.alwaysThinks("gpt-6.1-terra"))
     }

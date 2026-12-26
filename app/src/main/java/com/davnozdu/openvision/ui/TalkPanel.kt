@@ -67,7 +67,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
             s.error.isNotEmpty() -> s.error
             !now -> "Рая"
             s.translating && s.stage == Stage.LISTENING -> "Перевожу"
-            s.stage == Stage.LISTENING && s.more -> "Можно спросить ещё…"
+            s.stage == Stage.LISTENING && s.more -> "Спрашивайте дальше или скажите «спасибо»"
             s.stage == Stage.LISTENING -> if (s.microphone.isEmpty()) "Открываю микрофон…" else "Слушаю"
             s.looking && s.stage == Stage.WAITING -> "Смотрю на снимок…"
             else -> s.stage.title

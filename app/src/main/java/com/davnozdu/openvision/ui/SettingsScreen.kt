@@ -367,6 +367,8 @@ private fun Ai(settings: Settings) {
             }
         }
     }
+    Card { Toggle("Подбирать модель под вопрос", settings.byWeight) { settings.byWeight = it } }
+    Note("Простой вопрос сразу идёт быстрой модели, сложный: умной, она размышляет и ищет в нескольких источниках. Быстрая сама передаст вопрос умной, если не справляется. Сложное сначала получает ChatGPT по подписке, если он выбран или включён в запасных: он уже оплачен. Выключено: на всё отвечает выбранная модель.")
     key(provider) { if (provider == "chatgpt") PlanFields(settings) else ProviderFields(settings) }
     key(provider) { Spares(settings) }
 }
@@ -653,10 +655,17 @@ private fun Talk(settings: Settings) {
     Note("Заговорите, пока «Рая» отвечает: она замолчит и выслушает. Если она замолкает от чужих голосов рядом, выключите: останутся «стоп», её имя и касание дужки.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }
     var on by remember { mutableStateOf(settings.talkOn) }
-    Card { Toggle("Продолжать разговор, пока он на экране", settings.goOn) { settings.goOn = it } }
-    Note("После ответа ИИ можно ещё пять секунд спрашивать дальше без нового вызова. Промолчали или коснулись экрана мимо окна: микрофон закрывается.")
+    var further by remember { mutableIntStateOf(settings.goOnSeconds) }
+    Card {
+        Toggle("Продолжать без нового вызова", settings.goOn) { settings.goOn = it }
+        Column(Modifier.padding(16.dp)) {
+            Text("Ждать продолжения: $further с")
+            Slider(further.toFloat(), { further = it.roundToInt(); settings.goOnSeconds = further }, valueRange = 5f..60f)
+        }
+    }
+    Note("После ответа ИИ можно сразу спрашивать дальше, после сложного ответа не меньше 25 секунд. Закончить: «спасибо», «всё», «понятно», «стоп», касание очков или молчание. С погашенным экраном об этом говорят два сигнала: слушаю и закончила. Тогда она отвечает только на то, что похоже на вопрос или просьбу. После простых команд микрофон закрывается сразу.")
     Card { Toggle("Слушать дальше после ответа", on) { on = it; settings.talkOn = it } }
-    if (!on) Note("Выключено: с погашенным экраном микрофон закрывается сразу после ответа. Если «Рая» сама о чём-то спросила, она подождёт вашего ответа.")
+    if (!on) Note("Выключено: после ответа действует настройка выше. Если «Рая» сама о чём-то спросила, она подождёт вашего ответа.")
     Card {
         Column(Modifier.padding(16.dp)) {
             Text((if (on) "Ждать следующий вопрос" else "Ждать, что вы скажете") + ": $follow с")
@@ -773,6 +782,7 @@ private fun ProviderFields(settings: Settings) {
     Field("Ключ API", settings.key, secret = true) { settings.key = it }
     Field("Адрес сервера", settings.url) { settings.url = it }
     OutlinedTextField(model, { model = it; settings.model = it }, Modifier.fillMaxWidth(), label = { Text("Модель") }, shape = RoundedCornerShape(16.dp), singleLine = true)
+    Field("Модель для сложных вопросов, можно не указывать", settings.deepModel) { settings.deepModel = it }
     OutlinedButton({
         result = "Проверяю…"
         scope.launch {

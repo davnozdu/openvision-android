@@ -34,7 +34,7 @@ class Health(private val load: () -> String, private val save: (String) -> Unit,
 /** Several AI services one after another: when the first refuses or is silent, the next one answers, and nothing is said about it.
  * The one that has refused is remembered and not asked with every question. It is looked at again right after a later answer, while the
  * phone and its network are awake anyway: no alarm and no wake-up of its own. */
-class Chain(private val links: List<Link>, private val health: Health, private val log: (String) -> Unit = {}) : Model {
+class Chain(private val links: List<Link>, private val health: Health, private val patienceMs: Long = PATIENCE_MS, private val log: (String) -> Unit = {}) : Model {
     class Link(val id: String, val model: Model)
     private class Slow : IOException("ИИ долго молчит")
 
@@ -51,7 +51,7 @@ class Chain(private val links: List<Link>, private val health: Health, private v
         for ((i, link) in order.withIndex()) {
             var spoke = false
             suspend fun once(): Exception? = try {
-                val patience = if (i == order.lastIndex) null else if (messages.any { it.opt("content") is JSONArray }) SEEING_MS else PATIENCE_MS
+                val patience = if (i == order.lastIndex) null else if (messages.any { it.opt("content") is JSONArray }) maxOf(SEEING_MS, patienceMs) else patienceMs
                 val reply = within(patience, { sign -> link.model.reply(fit(messages, link.id), tools) { spoke = true; sign(); onText(it) } })
                 // Only now is it known that the network is there and the fault was theirs.
                 for ((id, e) in refused) pause(id, e)
@@ -124,6 +124,8 @@ class Chain(private val links: List<Link>, private val health: Health, private v
 
     companion object {
         const val PATIENCE_MS = 7_000L
+        /** The clever one thinks before its first word. */
+        const val DEEP_MS = 45_000L
         const val SEEING_MS = 15_000L
         private const val MINUTE = 60_000L
         private const val HASTE_NS = 2_000_000_000L
