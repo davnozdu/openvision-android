@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +44,7 @@ import com.davnozdu.openvision.Stage
 import kotlinx.coroutines.launch
 
 @Composable
-fun NotesScreen(state: AssistantState, onMeeting: () -> Unit) {
+fun NotesScreen(state: AssistantState, onMeeting: () -> Unit, onSound: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val all by Notes.items.collectAsStateWithLifecycle()
@@ -56,9 +57,10 @@ fun NotesScreen(state: AssistantState, onMeeting: () -> Unit) {
     else Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
         Heading("Заметки")
         Button(onMeeting, Modifier.fillMaxWidth(), enabled = state.stage != Stage.OFF && state.stage != Stage.LOADING) { Text(if (state.meeting) "Закончить конспект" else "Начать конспект встречи") }
-        if (state.stage == Stage.OFF) Text("Чтобы вести конспект, включите помощника на вкладке «Голос».", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onSound, Modifier.fillMaxWidth(), enabled = state.stage != Stage.OFF && state.stage != Stage.LOADING) { Text(if (state.dictating > 0) "Остановить диктофон" else "Записать звук") }
+        if (state.stage == Stage.OFF) Text("Чтобы вести конспект или записать звук, включите помощника на вкладке «Голос».", color = Palette.Muted, style = MaterialTheme.typography.bodySmall)
         if (list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
-            Text("Скажите «Запиши: …» или «Начни конспект». Заметки хранятся на телефоне, для сводки текст встречи уходит в ИИ.", Modifier.padding(32.dp), Palette.Muted, textAlign = TextAlign.Center)
+            Text("Скажите «Запиши: …» или «Начни конспект». «Диктофон» записывает звук без ограничения времени, файлы лежат в папке Recordings/Очки. Заметки хранятся на телефоне, для сводки текст встречи уходит в ИИ.", Modifier.padding(32.dp), Palette.Muted, textAlign = TextAlign.Center)
         } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(list, { it.at }) { n ->
                 Surface(Modifier.fillMaxWidth().clickable { opened = n.at }, RoundedCornerShape(18.dp), Palette.Card) {

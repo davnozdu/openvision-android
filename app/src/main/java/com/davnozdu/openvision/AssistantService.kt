@@ -65,6 +65,7 @@ class AssistantService : LifecycleService() {
             ON_AIR -> assistant?.onAir(Assistant.state.value.onAir.isEmpty())
             CAMERA -> assistant?.cameraMode(!Assistant.state.value.cameraOn)
             MEETING -> assistant?.meeting(!Assistant.state.value.meeting)
+            DICTATE -> assistant?.dictate(Assistant.state.value.dictating == 0L)
             REMIND -> assistant?.remind(intent.getStringExtra(TEXT).orEmpty())
             TRANSLATE -> assistant?.translator(!Assistant.state.value.translating)
             PICTURE -> intent.data?.let { assistant?.show(Photo.of(this, it)) }
@@ -185,7 +186,7 @@ class AssistantService : LifecycleService() {
         speaker?.close()
         listener?.stop(wait = false)
         route?.close()
-        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "", onAir = "") }
+        Assistant.state.update { it.copy(stage = Stage.OFF, live = "", cameraOn = false, translating = false, recording = false, meeting = false, microphone = "", onAir = "", dictating = 0) }
         super.onDestroy()
     }
 
@@ -207,6 +208,7 @@ class AssistantService : LifecycleService() {
         private const val ON_AIR = "on_air"
         private const val CAMERA = "camera"
         private const val MEETING = "meeting"
+        private const val DICTATE = "dictate"
         private const val REMIND = "remind"
         private const val TEXT = "text"
         private const val LISTEN = "listen"
@@ -237,6 +239,7 @@ class AssistantService : LifecycleService() {
         fun onAir(context: Context) { context.startService(intent(context, ON_AIR)) }
         fun camera(context: Context) { context.startService(intent(context, CAMERA)) }
         fun meeting(context: Context) { context.startService(intent(context, MEETING)) }
+        fun dictate(context: Context) { context.startService(intent(context, DICTATE)) }
         fun remind(context: Context, text: String) { context.startService(intent(context, REMIND).putExtra(TEXT, text)) }
         fun show(context: Context, picture: Uri) {
             context.startService(intent(context, PICTURE).setData(picture).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))

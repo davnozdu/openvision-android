@@ -97,6 +97,7 @@ private fun Modifier.widthForOrb() = fillMaxWidth(.86f).aspectRatio(1f)
 
 private fun title(state: AssistantState) = when {
     state.stage == Stage.OFF -> "Что показать?"
+    state.dictating > 0 -> "Записываю звук"
     state.meeting -> "Веду конспект"
     state.translating && state.stage == Stage.LISTENING -> "Перевожу"
     state.stage == Stage.WAITING -> "Я рядом"
@@ -107,6 +108,7 @@ private fun hint(state: AssistantState, settings: Settings): String {
     val call = settings.wakePhrases.substringBefore(',').trim().replaceFirstChar { it.uppercaseChar() }
     return when {
         state.error.isNotEmpty() -> state.error
+        state.dictating > 0 -> "Чтобы закончить, скажите «Останови запись» или коснитесь очков"
         state.live.isNotEmpty() -> state.live
         state.onAir.isNotEmpty() -> state.onAir
         state.meeting -> "Скажите «Закончи конспект», когда закончите"

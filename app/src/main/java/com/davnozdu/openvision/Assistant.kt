@@ -12,6 +12,7 @@ import com.davnozdu.openvision.camera.VideoRecorder
 import com.davnozdu.openvision.live.AvcTranscoder
 import com.davnozdu.openvision.live.Broadcast
 import com.davnozdu.openvision.llm.LlmClient
+import com.davnozdu.openvision.speech.Dictaphone
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.Keyword
@@ -68,6 +69,8 @@ data class AssistantState(
     val microphone: String = "", val cameraOn: Boolean = false, val translating: Boolean = false, val recording: Boolean = false, val meeting: Boolean = false, val error: String = "",
     /** What the live broadcast is doing, for the screen; empty: there is none. */
     val onAir: String = "",
+    /** Since when the sound is being written, 0: it is not. */
+    val dictating: Long = 0,
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -113,12 +116,15 @@ class Assistant(
     @Volatile private var recorder: VideoRecorder? = null
     /** The live broadcast; it always goes through [recorder]. */
     private var broadcast: Broadcast? = null
+    /** Writes the sound alone; until it is over nothing else is listened to but the order to stop. */
+    @Volatile private var dictaphone: Dictaphone? = null
     private var airing: Job? = null
     /** Whom the translator talks to: the last language heard that is not Russian. */
     private var foreign = "en"
 
     fun start() {
         settings.applyKeywords()
+        scope.launch(Dispatchers.IO) { Dictaphone.rescue(context) }
         listenOrWait()
         // Switched while nobody talks: at once. After a talk [listenOrWait] looks at the setting itself.
         scope.launch { always.collect { on -> if (on != null && !busy() && window?.isActive != true) { listenOrWait(); if (on) microphone(true) } } }
@@ -145,6 +151,11 @@ class Assistant(
 
     fun onUtterance(text: String, language: String) {
         val called = wake.strip(text)
+        if (dictaphone != null && !busy()) {
+            val order = VoiceCommand.of(Keyword.of(called ?: text)?.takeIf { it.word == Keyword.ORDER }?.rest ?: called ?: text)
+            if (order == VoiceCommand.DICTATE_STOP || order == VoiceCommand.RECORD_STOP) dictate(false)
+            return
+        }
         if (!busy() && judged(called ?: text, called != null)) return
         if (meeting != null && !busy()) {
             // At a meeting everything is written down and nothing is answered.
@@ -185,14 +196,16 @@ class Assistant(
 
     /** The button on the screen, or a touch of the glasses: listen right now, or enough. */
     fun tap() {
+        if (dictaphone != null) { dictate(false); return }
         if (busy() || state.value.stage == Stage.LISTENING && !state.value.translating && !state.value.meeting) finish() else call()
     }
 
     /** The talk was ended on the glasses. */
-    fun enough() { if (busy() || state.value.stage == Stage.LISTENING) finish() }
+    fun enough() { if (dictaphone != null) dictate(false) else if (busy() || state.value.stage == Stage.LISTENING) finish() }
 
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
+        if (dictaphone != null) { dictate(false); return }
         begun = ""
         pending = null
         dialog = false
@@ -218,6 +231,7 @@ class Assistant(
     fun close() {
         answer?.cancel(); window?.cancel(); cameraIdle?.cancel()
         endBroadcast()
+        dictaphone?.let { d -> dictaphone = null; try { d.finish() } catch (e: Exception) { Log.w(TAG, "the sound waits for the next start", e) } }
         camera.stopRecording()
         recorder?.finish()
         camera.close()
@@ -230,6 +244,11 @@ class Assistant(
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
         if (!busy()) speaker.loudness.hear(pcm, n)
+        dictaphone?.let { d ->
+            // Her own «Записываю» is not a part of it.
+            if (!busy()) { val copy = pcm.copyOf(n); scope.launch(taping) { d.sound(copy, n) } }
+            if (d.failed) scope.launch { if (dictaphone === d) dictate(false) }
+        }
         val current = recorder ?: return
         // Aside: a slow storage must not keep «стоп» from being heard.
         if (current.needsHeadset) { val copy = pcm.copyOf(n); val heard = System.nanoTime() / 1000; scope.launch(taping) { current.sound(copy, 16_000, heard) } }
@@ -237,9 +256,47 @@ class Assistant(
         if (current.failure != null) scope.launch { if (recorder === current) run { sayRecorded() } }
     }
 
+    /** The microphone alone, without a camera and without an end: a tap or «останови запись» ends it. */
+    fun dictate(on: Boolean) {
+        val current = dictaphone
+        if (on && current != null) return
+        interrupt()
+        fulfilled = true
+        if (!on) {
+            dictaphone = null
+            state.update { it.copy(dictating = 0) }
+            run(SUMMARY_MS) {
+                if (current == null) { say("Диктофон не включён."); return@run }
+                val saved = try {
+                    // After what is still on its way from the microphone.
+                    withContext(NonCancellable + taping) { current.finish() }
+                } catch (e: CancellationException) { throw e
+                } catch (e: Exception) { Log.w(TAG, "sound not saved", e); say("Запись пока не сохранилась. Попробую ещё раз при следующем включении."); return@run }
+                if (saved == null) { say("Я ничего не услышала, записи нет."); return@run }
+                say(if (current.failed) "Запись прервалась, проверьте свободное место. Начало сохранено." else "Звук записан, " + length(saved.second) + ".")
+                attach(listOf(saved.first.toString()), toUser = false)
+            }
+            return
+        }
+        if (recorder != null) { speak("Сейчас идёт видео, оно пишется со звуком."); return }
+        if (meeting != null) { speak("Сначала закончите конспект."); return }
+        val fresh = Dictaphone(context)
+        run {
+            say("Записываю звук.")
+            speaker.awaitSilence()
+            dictaphone = fresh
+            state.update { it.copy(dictating = System.currentTimeMillis()) }
+            // From the button on the screen the microphone may still be closed.
+            microphone(true)
+        }
+    }
+
+    private fun length(seconds: Int) = if (seconds < 60) "меньше минуты" else "минут: ${(seconds + 30) / 60}"
+
     fun record(on: Boolean) {
         interrupt()
         run(VIDEO_MS) {
+            if (on && dictaphone != null) { say("Сначала остановите диктофон."); return@run }
             if (!on) { sayRecorded(); return@run }
             if (recorder != null) { say("Запись уже идёт."); return@run }
             cameraIdle?.cancel()
@@ -265,6 +322,7 @@ class Assistant(
         run(VIDEO_MS + AIR_MS) {
             if (!on) { if (broadcast == null) say("Эфир не идёт.") else sayRecorded(); return@run }
             if (broadcast != null) { say("Эфир уже идёт."); return@run }
+            if (dictaphone != null) { say("Сначала остановите диктофон."); return@run }
             if (recorder != null) { say("Сначала остановите запись."); return@run }
             if (!settings.liveReady) { say("Сначала впишите ключ трансляции: Настройки, Прямой эфир."); return@run }
             cameraIdle?.cancel()
@@ -429,7 +487,7 @@ class Assistant(
             // Said while the AI is already thinking about the question.
             speaker.say(DIALOG_ON)
         }
-        if (found != null && found.rest.isEmpty() && found.word != Keyword.LOOK) {
+        if (found != null && found.rest.isEmpty() && found.word != Keyword.LOOK && found.word != Keyword.SOUND) {
             // Only the word itself: what it is about comes next.
             pending = found.word
             pendingUntil = SystemClock.elapsedRealtime() + PENDING_MS
@@ -449,6 +507,8 @@ class Assistant(
             null -> Unit
         }
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
+        // «Диктофон, выключи» and the like are orders.
+        if (key == Keyword.SOUND) { if (text.isEmpty()) perform(text, Understood(voice = VoiceCommand.DICTATE)) else perform(said, Understood(voice = VoiceCommand.of(said))); return }
         if (key == Keyword.NOTE) { perform(text, Understood(local = LocalCommand.TakeNote(text))); return }
         // In a dialog only what is called a command is one.
         if (dialog && !ordered) { perform(text, Understood(VoiceCommand.of(text)?.takeIf { it == VoiceCommand.STOP || it == VoiceCommand.END })); return }
@@ -514,6 +574,8 @@ class Assistant(
             VoiceCommand.MEETING_OFF -> { meeting(false); return }
             VoiceCommand.RECORD -> { record(true); return }
             VoiceCommand.RECORD_STOP -> { record(false); return }
+            VoiceCommand.DICTATE -> { dictate(true); return }
+            VoiceCommand.DICTATE_STOP -> { dictate(false); return }
             VoiceCommand.ON_AIR -> { onAir(true); return }
             VoiceCommand.OFF_AIR -> { onAir(false); return }
             null -> Unit
@@ -772,6 +834,7 @@ class Assistant(
         interrupt()
         if (on) {
             if (meeting != null) return
+            if (dictaphone != null) { speak("Сначала остановите диктофон."); return }
             val at = System.currentTimeMillis()
             meeting = Note(at, "Встреча", "")
             state.update { it.copy(meeting = true) }
@@ -1001,8 +1064,8 @@ class Assistant(
         doubt = null
         asking = false
         val now = state.value
-        val open = settings.alwaysListen || now.translating || now.meeting || recorder?.needsHeadset == true
-        val waits = !now.translating && !now.meeting && (settings.wakeRequired || !settings.alwaysListen)
+        val open = settings.alwaysListen || now.translating || now.meeting || dictaphone != null || recorder?.needsHeadset == true
+        val waits = !now.translating && !now.meeting && dictaphone == null && (settings.wakeRequired || !settings.alwaysListen)
         state.update { it.copy(stage = if (waits) Stage.WAITING else Stage.LISTENING, live = "") }
         // An open microphone keeps the call channel of the glasses busy, which costs both batteries.
         if (!open) microphone(false)

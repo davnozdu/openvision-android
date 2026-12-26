@@ -23,7 +23,7 @@ import com.davnozdu.openvision.AssistantState
 class Actions(
     val power: () -> Unit, val tap: () -> Unit, val picture: () -> Unit, val record: () -> Unit, val translate: () -> Unit,
     val camera: () -> Unit, val viewfinder: () -> Unit, val register: () -> Unit, val cameraAccess: () -> Unit,
-    val meeting: () -> Unit, val soundAccess: () -> Unit, val onAir: () -> Unit,
+    val meeting: () -> Unit, val soundAccess: () -> Unit, val onAir: () -> Unit, val dictate: () -> Unit,
 )
 
 data class GlassesStatus(val ready: Boolean, val text: String)
@@ -44,7 +44,7 @@ fun App(state: AssistantState, glasses: GlassesStatus, actions: Actions) {
         Box(Modifier.fillMaxSize().padding(insets)) {
             when (tab) {
                 Tab.VOICE -> VoiceScreen(state, glasses, actions) { tab = Tab.SETTINGS; page = it }
-                Tab.NOTES -> NotesScreen(state, actions.meeting)
+                Tab.NOTES -> NotesScreen(state, actions.meeting, actions.dictate)
                 Tab.HISTORY -> HistoryScreen()
                 Tab.SETTINGS -> SettingsScreen(page, { page = it }, glasses, actions)
             }

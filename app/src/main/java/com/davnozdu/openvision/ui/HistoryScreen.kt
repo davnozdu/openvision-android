@@ -136,6 +136,12 @@ private fun load(context: Context, media: String): ImageBitmap? = try {
 @Composable
 private fun Media(media: String, onPicture: (ImageBitmap) -> Unit) {
     val context = LocalContext.current
+    if ("/audio/" in media) {
+        Text("▶  Запись звука", Modifier.clickable {
+            try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(media), "audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: ActivityNotFoundException) { }
+        }.padding(14.dp, 10.dp), Palette.Accent)
+        return
+    }
     val video = media.startsWith("content:")
     val seen by produceState<Seen?>(null, media) { value = withContext(Dispatchers.IO) { Seen(load(context, media)) } }
     val image = seen?.image
