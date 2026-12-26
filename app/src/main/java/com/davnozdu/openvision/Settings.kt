@@ -1,6 +1,8 @@
 package com.davnozdu.openvision
 
+import com.davnozdu.openvision.llm.Chain
 import com.davnozdu.openvision.llm.ChatGptPlan
+import com.davnozdu.openvision.llm.Health
 import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.llm.Model
 import com.davnozdu.openvision.llm.PlanClient
@@ -25,21 +27,34 @@ class Settings(context: Context) {
     val provider get() = PROVIDERS.firstOrNull { it.id == providerId } ?: PROVIDERS.first()
     /** Address, model and key are kept separately for every provider. */
     var url: String
-        get() = prefs.getString("url_$providerId", null)?.ifBlank { null } ?: provider.url
+        get() = url(providerId)
         set(v) = prefs.edit().putString("url_$providerId", v.trim()).apply()
     var model: String
-        get() = prefs.getString("model_$providerId", null)?.ifBlank { null } ?: provider.model
+        get() = model(providerId)
         set(v) = prefs.edit().putString("model_$providerId", v.trim()).apply()
     var key: String
-        get() = pasted(secret("key_$providerId"))
-        set(v) = keep("key_$providerId", v)
+        get() = key(providerId)
+        set(v) { keep("key_$providerId", v); health.well(providerId) }
+    private fun url(id: String) = prefs.getString("url_$id", null)?.ifBlank { null } ?: PROVIDERS.first { it.id == id }.url
+    private fun model(id: String) = prefs.getString("model_$id", null)?.ifBlank { null } ?: PROVIDERS.first { it.id == id }.model
+    private fun key(id: String) = pasted(secret("key_$id"))
     /** The sign-in to ChatGPT, see [ChatGptPlan]. */
     var chatGpt: String
         get() = secret("chatgpt")
         set(v) = keep("chatgpt", v)
     /** Whether there is somebody to answer. */
-    val ready get() = when (providerId) { "custom" -> true; "chatgpt" -> ChatGptPlan(this).signedIn; else -> key.isNotBlank() }
-    fun client(): Model = if (providerId == "chatgpt") PlanClient(ChatGptPlan(this), model, thinking) else LlmClient(url, key, model)
+    val ready get() = providerId == "custom" || answers(providerId) || spares.isNotEmpty()
+    /** Whether this one is set up. */
+    fun answers(id: String) = when (id) { "custom" -> url(id).isNotBlank(); "chatgpt" -> ChatGptPlan(this).signedIn; else -> key(id).isNotBlank() }
+    /** Who answers when the chosen one does not, in this order. Until the owner says otherwise it is everyone who is set up. */
+    var spares: List<String>
+        get() = (prefs.getString("spares", null)?.split(',') ?: PROVIDERS.map { it.id }).filter { id -> id != providerId && PROVIDERS.any { it.id == id } && answers(id) }
+        set(v) = prefs.edit().putString("spares", v.joinToString(",")).apply()
+    val health = Health({ prefs.getString("resting", null).orEmpty() }, { prefs.edit().putString("resting", it).apply() })
+    private fun client(id: String): Model = if (id == "chatgpt") PlanClient(ChatGptPlan(this), model(id), thinking) else LlmClient(url(id), key(id), model(id))
+    /** The chosen one alone, for its own page in the settings. */
+    fun chosen(): Model = client(providerId)
+    fun client(): Model = Chain(((if (providerId == "custom" || answers(providerId)) listOf(providerId) else emptyList()) + spares).ifEmpty { listOf(providerId) }.map { Chain.Link(it, client(it)) }, health) { android.util.Log.i("Chain", it) }
     /** How long ChatGPT thinks before it answers: none, low, medium or high. */
     var thinking by text("thinking", "low")
     /** The small model for commands, when there is one, see [com.davnozdu.openvision.llm.CommandModel]. */

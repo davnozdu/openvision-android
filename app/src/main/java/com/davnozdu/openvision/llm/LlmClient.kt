@@ -18,17 +18,6 @@ import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-open class LlmException(message: String) : IOException(message)
-
-/** Whoever answers. */
-interface Model {
-    /** Called when a question is about to come. */
-    suspend fun warm() {}
-    /** Streams one reply; [onText] gets the text as it arrives. */
-    suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply
-    suspend fun models(): List<String>
-}
-
 /** Any chat with an OpenAI-compatible /chat/completions: Gemini, Claude, OpenAI, OpenRouter, one's own server. */
 class LlmClient(baseUrl: String, private val key: String, private val model: String) : Model {
     private val base = baseUrl.trim().trimEnd('/')
@@ -74,7 +63,7 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
             in 500..599 -> "Сервер ИИ сейчас недоступен"
             else -> "Ошибка сервера ИИ $code"
         }
-        return LlmException(if (detail.isEmpty()) reason else "$reason: $detail")
+        return LlmException(if (detail.isEmpty()) reason else "$reason: $detail", LlmException.why(code, detail))
     }
 
     companion object {

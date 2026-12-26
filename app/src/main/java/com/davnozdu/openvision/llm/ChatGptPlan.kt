@@ -116,7 +116,7 @@ class ChatGptPlan(private val settings: Settings) {
     suspend fun access(renew: Boolean = false): String = lock.withLock {
         val now = saved
         val access = now.optString("access")
-        if (access.isEmpty()) throw LlmException("Войдите в ChatGPT в настройках")
+        if (access.isEmpty()) throw LlmException("Войдите в ChatGPT в настройках", Why.KEY)
         if (!renew && System.currentTimeMillis() < now.optLong("until") - 120_000) return@withLock access
         withContext(NonCancellable + Dispatchers.IO) {
             keep(token("grant_type" to "refresh_token", "client_id" to now.optString("client"), "refresh_token" to now.optString("refresh"), "resource" to API))
@@ -138,7 +138,7 @@ class ChatGptPlan(private val settings: Settings) {
         val error = json.optString("error").ifEmpty { json.optJSONObject("error")?.optString("code").orEmpty() }
         if (fields.first().second == "refresh_token" && error in GONE) {
             saved = saved.apply { listOf("access", "refresh", "until").forEach { remove(it) } }
-            throw LlmException("Вход в ChatGPT устарел, войдите снова в настройках")
+            throw LlmException("Вход в ChatGPT устарел, войдите снова в настройках", Why.KEY)
         }
         throw LlmException("ChatGPT не ответил на вход ($code)")
     }
@@ -275,7 +275,7 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
     private suspend fun <T> signed(call: suspend (String) -> T): T =
         try { call(plan.access()) } catch (e: PlanException) { if (e.code != 401) throw e; call(plan.access(renew = true)) }
 
-    private class PlanException(val code: Int, message: String) : LlmException(message)
+    private class PlanException(val code: Int, message: String, why: Why) : LlmException(message, why)
 
     private fun explain(code: Int, body: String): LlmException {
         val json = runCatching { JSONObject(body) }.getOrDefault(JSONObject())
@@ -285,6 +285,11 @@ class PlanClient(private val plan: ChatGptPlan, private val model: String, priva
             "subscription_sharing_user_not_eligible" -> "ChatGPT не даёт использовать ваш план в «Рае». Проверьте раздел «Использование» в его настройках"
             "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" -> "ChatGPT сейчас недоступен, попробуйте позже"
             else -> "ChatGPT ответил ошибкой $code: " + error.optString("message").ifEmpty { json.optString("detail") }.take(200)
+        }, when (error.optString("code")) {
+            "subscription_sharing_usage_limit_exceeded" -> Why.LIMIT
+            "subscription_sharing_user_not_eligible" -> Why.KEY
+            "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" -> Why.BUSY
+            else -> LlmException.why(code, error.optString("code") + " " + error.optString("message"))
         })
     }
 }

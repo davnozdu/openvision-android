@@ -310,6 +310,25 @@ private fun Ai(settings: Settings) {
         }
     }
     key(provider) { if (provider == "chatgpt") PlanFields(settings) else ProviderFields(settings) }
+    key(provider) { Spares(settings) }
+}
+
+/** Who answers when the chosen one refuses. Turned off and on again, one goes to the end of the row. */
+@Composable
+private fun Spares(settings: Settings) {
+    val others = remember { Settings.PROVIDERS.filter { it.id != settings.providerId && settings.answers(it.id) } }
+    var spares by remember { mutableStateOf(settings.spares) }
+    Title("Запасные")
+    settings.health.rest(settings.providerId)?.let { if (spares.isNotEmpty()) Note("${settings.provider.title} сейчас не отвечает: ${it.why}. Пока отвечает запасной.") }
+    if (others.isEmpty()) { Note("Здесь появятся другие ИИ, для которых вы ввели ключ. Если выбранный откажет, сразу ответит следующий."); return }
+    Card {
+        others.sortedBy { spares.indexOf(it.id).let { n -> if (n < 0) others.size else n } }.forEachIndexed { i, p ->
+            if (i > 0) Divider()
+            val place = spares.indexOf(p.id)
+            key(p.id) { Toggle(if (place < 0) p.title else "${place + 1}. ${p.title}", place >= 0) { on -> spares = if (on) spares + p.id else spares - p.id; settings.spares = spares } }
+        }
+    }
+    Note("Если выбранный ИИ отказал или молчит, сразу ответит следующий по номеру, без сообщений вслух. «Рая» это запомнит и вернётся к первому, когда он снова заработает. Чтобы поменять порядок, выключите и включите ИИ: он встанет в конец. Вопрос и снимок при этом уходят запасному.")
 }
 
 @Composable
@@ -653,11 +672,11 @@ private fun PlanFields(settings: Settings) {
     }
     if (!signedIn) {
         Note("Помощник «Рая» будет отвечать за счёт вашего плана ChatGPT. Вопросы и снимки тратят его лимит. Переписку и память ChatGPT приложение не видит.")
-        Button({ attempt { plan.signIn { SignInService.during(context, true); browse(it) }; result = "Готово. Теперь ответы идут за счёт плана ChatGPT." } }, Modifier.fillMaxWidth(), enabled = job == null) { Text("Продолжить с ChatGPT") }
+        Button({ attempt { plan.signIn { SignInService.during(context, true); browse(it) }; settings.health.well("chatgpt"); result = "Готово. Теперь ответы идут за счёт плана ChatGPT." } }, Modifier.fillMaxWidth(), enabled = job == null) { Text("Продолжить с ChatGPT") }
         if (job != null) OutlinedButton({ job?.cancel(); job = null }, Modifier.fillMaxWidth()) { Text("Отменить вход") }
     } else {
         Note("Используется план ChatGPT: ${plan.email}")
-        OutlinedButton({ attempt { models = settings.client().models(); open = models.isNotEmpty() } }, Modifier.fillMaxWidth(), enabled = job == null) {
+        OutlinedButton({ attempt { models = settings.chosen().models(); open = models.isNotEmpty() } }, Modifier.fillMaxWidth(), enabled = job == null) {
             Text(if (model.isBlank()) "Модель: быстрая, выбирает «Рая»" else "Модель: $model")
         }
         Note("Terra быстрая и хорошо видит картинки, для разговора лучше всего. Luna самая экономная. Sol умнее и медленнее. Astra для самых сложных задач, самая медленная.")
@@ -691,8 +710,9 @@ private fun ProviderFields(settings: Settings) {
         result = "Проверяю…"
         scope.launch {
             result = try {
-                models = settings.client().models()
+                models = settings.chosen().models()
                 open = models.isNotEmpty()
+                settings.health.well(settings.providerId)
                 "Ключ работает, моделей: ${models.size}"
             } catch (e: IOException) { e.message ?: "Нет связи" } catch (e: JSONException) { "Сервер ответил непонятно" }
         }
