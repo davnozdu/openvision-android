@@ -13,6 +13,8 @@ import android.util.Base64
 import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.WakePhrase
 import java.security.KeyStore
+import org.json.JSONObject
+import org.json.JSONArray
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -64,6 +66,58 @@ class Settings(context: Context) {
     var searchKey: String
         get() = pasted(secret("search_key"))
         set(v) = keep("search_key", v)
+
+    /** false while the folder has older copies that may have to be restored first: nothing may push them out. */
+    var backupOn: Boolean
+        get() = prefs.getBoolean("backup_on", false)
+        set(v) = prefs.edit().putBoolean("backup_on", v).apply()
+    /** So many of the newest copies stay. */
+    var backupKeep: Int
+        get() = prefs.getInt("backup_keep", 5)
+        set(v) = prefs.edit().putInt("backup_keep", v).apply()
+    /** The folder of the daily copies, see [Backup]. */
+    var backupUri: String
+        get() = prefs.getString("backup_uri", null).orEmpty()
+        set(v) = prefs.edit().putString("backup_uri", v).putString("backup_mark", null).putString("backup_error", null).putLong("backup_at", 0).putBoolean("backup_on", false).apply()
+    var backupMark: String
+        get() = prefs.getString("backup_mark", null).orEmpty()
+        set(v) = prefs.edit().putString("backup_mark", v).apply()
+    var backupError: String
+        get() = prefs.getString("backup_error", null).orEmpty()
+        set(v) = prefs.edit().putString("backup_error", v).apply()
+    var backupAt: Long
+        get() = prefs.getLong("backup_at", 0)
+        set(v) = prefs.edit().putLong("backup_at", v).apply()
+    /** Whether the keys go into the copy too, readable to whoever can open it. Only when the owner says so. */
+    var backupKeys: Boolean
+        get() = prefs.getBoolean("backup_keys", false)
+        set(v) = prefs.edit().putBoolean("backup_keys", v).apply()
+
+    private fun hidden(name: String) = name == "chatgpt" || name == "search_key" || name == "home_token" || name.startsWith("key_") || name.startsWith("live_key_")
+    /** Of this phone and this moment only. */
+    private fun passing(name: String) = name.startsWith("backup_") || name == "resting" || name == "home_read_at"
+
+    fun export() = JSONObject().also { all ->
+        for ((name, v) in prefs.all.toSortedMap()) if (!hidden(name) && !passing(name)) when (v) {
+            is String -> all.put(name, JSONObject().put("s", v)); is Boolean -> all.put(name, JSONObject().put("b", v))
+            is Int -> all.put(name, JSONObject().put("i", v)); is Long -> all.put(name, JSONObject().put("l", v)); is Float -> all.put(name, JSONObject().put("f", v.toDouble()))
+            is Set<*> -> all.put(name, JSONObject().put("set", JSONArray(v.map { it.toString() }.sorted())))
+        }
+    }
+
+    fun import(all: JSONObject) = prefs.edit().also { e ->
+        for (name in all.keys()) if (!hidden(name) && !passing(name)) all.getJSONObject(name).let { v ->
+            when {
+                v.has("s") -> e.putString(name, v.getString("s")); v.has("b") -> e.putBoolean(name, v.getBoolean("b"))
+                v.has("i") -> e.putInt(name, v.getInt("i")); v.has("l") -> e.putLong(name, v.getLong("l")); v.has("f") -> e.putFloat(name, v.getDouble("f").toFloat())
+                v.has("set") -> e.putStringSet(name, v.getJSONArray("set").let { s -> (0 until s.length()).map { s.getString(it) }.toSet() })
+            }
+        }
+    }.apply()
+
+    /** Sealed on the phone by a key that never leaves it, so in the copy they stand open. */
+    fun exportKeys() = JSONObject().also { all -> for (name in prefs.all.keys.sorted()) if (hidden(name)) secret(name).let { if (it.isNotEmpty()) all.put(name, it) } }
+    fun importKeys(all: JSONObject) { for (name in all.keys()) if (hidden(name)) keep(name, all.getString(name)) }
 
     private fun secret(name: String) = prefs.getString(name, null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
     private fun keep(name: String, v: String) = prefs.edit().putString(name, if (v.isBlank()) null else Secret.seal(v.trim())).apply()

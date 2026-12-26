@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         connectSdk()
         Updates.schedule(this)
+        Backup.schedule(this)
         if (Settings(this).stay && Assistant.state.value.stage == Stage.OFF && allowed(Manifest.permission.RECORD_AUDIO)) AssistantService.start(this)
         val actions = Actions(::power, { AssistantService.tap(this) }, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
             { AssistantService.record(this) }, { AssistantService.translate(this) }, { AssistantService.camera(this) },

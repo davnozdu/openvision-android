@@ -34,6 +34,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import android.content.Intent
 import android.net.Uri
+import com.davnozdu.openvision.Backup
 import com.davnozdu.openvision.Assistant
 import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.AssistantService
@@ -87,7 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), HOME("Умный дом"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Вызов касанием"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), HOME("Умный дом"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Вызов касанием"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас"), BACKUP("Резервная копия") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -117,12 +120,13 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Note("Для новостей, погоды, цен и отзывов нужен ключ Exa (exa.ai) или Tavily (tavily.com). Оба дают бесплатные запросы, какой это ключ, приложение поймёт само. Без ключа помощник находит только справочные факты.")
                     Field("Ключ Exa или Tavily", settings.searchKey, secret = true) { settings.searchKey = it }
                 }
+                Page.BACKUP -> Copies(settings)
                 Page.ABOUT_ME -> {
                     Note("Что помощнику стоит знать: город, языки, аллергии, как к вам обращаться. Отправляется вместе с каждым вопросом.")
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS && page != Page.LIVE && page != Page.HOME) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS && page != Page.LIVE && page != Page.HOME && page != Page.BACKUP) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -163,6 +167,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Card { Item(Icons.Home, "Умный дом", if (!settings.homeReady) "Не подключён" else if (settings.homeReadAt > 0) "Подключён" else "Не проверен") { open(Page.HOME) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
+    Card { Item(Icons.Memory, "Резервная копия", if (settings.backupUri.isEmpty()) "Выключена" else if (settings.backupError.isNotEmpty()) "Не сохраняется" else "Раз в день", settings.backupError.isNotEmpty()) { open(Page.BACKUP) } }
     Update(settings)
     Support()
     Note("Речь распознаётся и озвучивается на телефоне. В ИИ уходят текст вопроса и снимки.")
@@ -291,6 +296,58 @@ private fun Home(settings: Settings) {
     if (phrase.isNotBlank()) Text(HomePhrase.parse(phrase, things.orEmpty())?.let { "Выполнит сразу: ${it.title}, ${it.service.substringAfter('/')}" } ?: "Спросит ассистента на сервере", Modifier.padding(horizontal = 4.dp))
     Note("Здесь ничего не включается, видно только, как «Рая» поняла фразу.")
     Note("Скажите «Дом, выключи свет на кухне» или «Дом, запусти» и название сценария. Простые просьбы «Рая» понимает сама и сразу отправляет серверу, остальное передаёт ассистенту на сервере. Про замки, двери, ворота, сигнализацию, газ и плиту она сначала переспросит. Слово «дом» меняется в «Быстрых командах».")
+}
+
+@Composable
+private fun Copies(settings: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var folder by remember { mutableStateOf(settings.backupUri) }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf(settings.backupError) }
+    var copies by remember { mutableStateOf(emptyList<Backup.Copy>()) }
+    var keep by remember { mutableStateOf(settings.backupKeep) }
+    // What the button wanted before there was a folder.
+    var wanted by rememberSaveable { mutableStateOf("") }
+    suspend fun look() { copies = try { Backup.copies(context) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { result = "Папка не открылась. Проверьте интернет или выберите её ещё раз."; emptyList() } }
+    fun work(words: String, act: suspend () -> String) = scope.launch { busy = true; result = words; result = act(); if (settings.backupUri.isNotEmpty()) look(); busy = false }
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        try {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            settings.backupUri = uri.toString(); folder = uri.toString()
+            work("Смотрю папку…") {
+                look()
+                when {
+                    wanted == "restore" -> Backup.restoreLast(context)
+                    wanted == "save" || copies.isEmpty() -> Backup.save(context, true)
+                    else -> "В папке уже есть копии. Нажмите «Восстановить копию» или «Сделать копию», после этого копии пойдут каждый день."
+                }
+            }
+        } catch (_: SecurityException) { result = "Эту папку нельзя запомнить, выберите другую." }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) work("Восстанавливаю…") { Backup.restore(context, uri) } }
+    LaunchedEffect(Unit) { if (folder.isNotEmpty()) look() }
+    Note("Раз в день «Рая» сама кладёт в папку новую копию, если что-то изменилось: память со звуком, заметки, разговоры со снимками, выученные фразы, напоминания и настройки. Создайте для неё папку на Google Диске, тогда копии переживут и поломку телефона. Записи диктофона, фото и видео из галереи в копию не входят.")
+    if (folder.isNotEmpty()) Note(if (settings.backupAt > 0) "Последняя проверка: ${moment(settings.backupAt)}" else "Копии ещё не было")
+    Button({ if (folder.isEmpty()) { wanted = "save"; choose.launch(null) } else work("Сохраняю…") { Backup.save(context, true) } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Сделать копию") }
+    OutlinedButton({ if (folder.isEmpty()) { wanted = "restore"; choose.launch(null) } else work("Восстанавливаю последнюю…") { Backup.restoreLast(context) } }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Восстановить копию") }
+    OutlinedButton({ import.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Импортировать копию") }
+    if (result.isNotEmpty()) Note(result)
+    Note("«Восстановить» берёт из папки последнюю копию, «Импортировать» открывает файл, который вы укажете. То, что появилось после копии, останется.")
+    if (copies.isNotEmpty()) {
+        Title("Копии в папке")
+        Card { copies.forEachIndexed { i, c -> if (i > 0) Divider(); Item(Icons.Memory, c.title.orEmpty(), "Восстановить", onClick = if (busy) null else ({ work("Восстанавливаю…") { Backup.restore(context, c.uri) } })) } }
+    }
+    Title("Сколько копий хранить")
+    Row { for (n in listOf(3, 5, 10, 30)) TextButton({ settings.backupKeep = n; keep = n }) { Text(if (n == keep) "✓ $n" else "$n") } }
+    Card { Toggle("Хранить ключи", settings.backupKeys) { settings.backupKeys = it } }
+    Note("Ключи ИИ, поиска, эфира и умного дома и вход в ChatGPT лягут в файл открыто: их прочтёт любой, кто его откроет. Выключено: после восстановления ключи нужно ввести заново.")
+    OutlinedButton({ wanted = ""; choose.launch(null) }, enabled = !busy) { Text(if (folder.isEmpty()) "Выбрать папку" else "Выбрать другую папку") }
+    if (folder.isNotEmpty()) TextButton({
+        try { context.contentResolver.releasePersistableUriPermission(android.net.Uri.parse(folder), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } catch (_: SecurityException) { }
+        settings.backupUri = ""; folder = ""; copies = emptyList(); result = "Выключено. Сделанные копии остались в папке."; Backup.schedule(context)
+    }, enabled = !busy) { Text("Больше не сохранять") }
 }
 
 @Composable

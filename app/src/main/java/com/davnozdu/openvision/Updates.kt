@@ -146,6 +146,7 @@ class UpdateReceiver : BroadcastReceiver() {
             GestureService.refresh(context)
             SoundService.refresh(context)
             Updates.schedule(context)
+            Backup.schedule(context)
             return
         }
         if (intent.action != RESULT) return
