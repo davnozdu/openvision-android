@@ -206,6 +206,13 @@ class Assistant(
             if (Keyword.enough(text) || order == VoiceCommand.DICTATE_STOP || order == VoiceCommand.RECORD_STOP) dictate(false)
             return
         }
+        if (state.value.stage == Stage.LISTENING && !state.value.translating && called == null && meeting == null &&
+            BargeIn.echo(text, state.value.lines.takeLastWhile { !it.fromUser }.map { it.text }, SystemClock.elapsedRealtime() - quietAt)) {
+            Log.i(TAG, "her own words")
+            state.update { it.copy(live = "") }
+            keepListening()
+            return
+        }
         if (!busy() && agreed(called ?: text)) return
         if (!busy() && judged(called ?: text, called != null)) return
         if (!busy() && termed(called ?: text)) return
@@ -227,7 +234,6 @@ class Assistant(
                 null, VoiceCommand.END -> if (Keyword.of(text)?.word == Keyword.ORDER) hear(text) else translate(text, language)
                 else -> hear(text)
             }
-            state.value.stage == Stage.LISTENING && BargeIn.echo(text, state.value.lines.takeLastWhile { !it.fromUser }.map { it.text }) -> { Log.i(TAG, "her own words"); keepListening() }
             state.value.stage == Stage.LISTENING -> hear(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
         }
     }
@@ -245,6 +251,9 @@ class Assistant(
         begun = ""
         handle(whole)
     }
+
+    /** When her voice last ended. */
+    private var quietAt = 0L
 
     /** The last answer, of which an echo may still be heard. */
     private fun answered() = state.value.lines.takeLastWhile { !it.fromUser }.joinToString(" ") { it.text }
@@ -1228,6 +1237,7 @@ class Assistant(
             remember()
             speaker.awaitSilence()
             forgetHeard()
+            quietAt = SystemClock.elapsedRealtime()
             // Whoever has got an answer turns to other people, and what they say is not for her: she waits only for an answer to her own question.
             val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.removeSuffix(cited).trimEnd().endsWith("?") } == true
             val over = !dialog && (fulfilled || !asks && (ordered || !awaited && !settings.talkOn))

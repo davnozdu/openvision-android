@@ -4,6 +4,8 @@ package com.davnozdu.openvision.text
 object BargeIn {
     /** One strange word may be a mishearing. */
     private const val LEAST = 2
+    private const val AT_ONCE_MS = 700L
+    private const val LATE_MS = 2_000L
     /** She reads figures aloud in words, which her text does not have. */
     private val figures = listOf("ноль", "один", "одна", "одно", "два", "две", "три", "четыр", "пят", "шест", "сем", "восем", "девят", "десят", "сорок", "сто", "двест", "тысяч",
         "двадцат", "тридцат", "надцат", "половин", "процент", "градус", "ровно")
@@ -26,8 +28,13 @@ object BargeIn {
 
     /** Her own last answer from its beginning on, heard with a delay: «Поняла больше?» after «Поняла, больше так не сделаю». After a question
      * of hers the same words may be the choice of the owner. */
-    fun echo(heard: String, answers: List<String>): Boolean {
+    fun echo(heard: String, answers: List<String>, sinceMs: Long = Long.MAX_VALUE): Boolean {
         val said = words(heard)
+        if (said.isEmpty() || answers.isEmpty()) return false
+        // Her voice has only just ended, and nobody can have said anything yet: «Верно?» must not be answered by its own «верно».
+        if (sinceMs < AT_ONCE_MS && said.all { w -> own(answers.joinToString(" ")).any { Matcher.same(it, w) } }) return true
+        // A little later it may still be the end of what she said, recognised late.
+        if (sinceMs < LATE_MS && !answers.last().trimEnd().endsWith("?") && said.all { w -> own(answers.joinToString(" ")).any { Matcher.same(it, w) } }) return true
         return said.size >= LEAST && answers.any { !it.trimEnd().endsWith("?") && words(it).take(said.size) == said }
     }
 

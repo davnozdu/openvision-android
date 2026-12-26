@@ -39,6 +39,12 @@ class PanelTest {
         val said = listOf("Верно?", "Поняла, больше так не сделаю. Скажите по-другому.")
         assertTrue(BargeIn.echo("Поняла больше?", said))
         assertFalse(BargeIn.echo("Открой календарь", said))
+        // «Верно?» does not confirm itself, but the owner may say the same word a moment later.
+        assertTrue(BargeIn.echo("Верно.", listOf("Открываю.", "Верно?"), 300))
+        assertFalse(BargeIn.echo("Верно.", listOf("Открываю.", "Верно?"), 1500))
+        assertFalse(BargeIn.echo("Да.", listOf("Открываю.", "Верно?"), 300))
+        assertTrue(BargeIn.echo("Скажите по другому", said, 1500))
+        assertFalse(BargeIn.echo("А в Брно?", listOf("Завтра в Праге дождь."), 1500))
         assertFalse(BargeIn.echo("Завтра утром", listOf("Завтра утром или вечером?")))
     }
 }
