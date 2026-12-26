@@ -227,6 +227,7 @@ class Assistant(
                 null, VoiceCommand.END -> if (Keyword.of(text)?.word == Keyword.ORDER) hear(text) else translate(text, language)
                 else -> hear(text)
             }
+            state.value.stage == Stage.LISTENING && BargeIn.echo(text, state.value.lines.takeLastWhile { !it.fromUser }.map { it.text }) -> { Log.i(TAG, "her own words"); keepListening() }
             state.value.stage == Stage.LISTENING -> hear(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
         }
     }

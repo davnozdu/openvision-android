@@ -642,6 +642,13 @@ private fun Talk(settings: Settings) {
         Card { Toggle("Отвечать только после обращения", settings.wakeRequired) { settings.wakeRequired = it } }
         Field("Обращения через запятую", settings.wakePhrases) { settings.wakePhrases = it }
     }
+    val context = LocalContext.current
+    Card { Toggle("Показывать разговор на экране", settings.panel) {
+        settings.panel = it
+        if (it && !android.provider.Settings.canDrawOverlays(context))
+            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+    } }
+    Note("Небольшое окно внизу поверх других приложений: что она услышала и что отвечает. Касание открывает «Раю», крестик убирает окно. На заблокированном экране его нет.")
     Card { Toggle("Можно перебивать", settings.bargeIn) { settings.bargeIn = it } }
     Note("Заговорите, пока «Рая» отвечает: она замолчит и выслушает. Если она замолкает от чужих голосов рядом, выключите: останутся «стоп», её имя и касание дужки.")
     var follow by remember { mutableIntStateOf(settings.followUpSeconds) }

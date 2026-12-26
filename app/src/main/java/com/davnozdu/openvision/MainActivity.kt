@@ -58,6 +58,14 @@ class MainActivity : ComponentActivity() {
     }
     private val picker = registerForActivityResult(PickVisualMedia()) { uri -> if (uri != null) AssistantService.show(this, uri) }
 
+    override fun onStart() { super.onStart(); visible.value = true }
+    override fun onStop() { visible.value = false; super.onStop() }
+
+    companion object {
+        /** On the screen: then the talk is seen here and needs no window of its own. */
+        val visible = kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))

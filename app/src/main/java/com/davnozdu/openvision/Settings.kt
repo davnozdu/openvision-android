@@ -138,6 +138,8 @@ class Settings(context: Context) {
     var alwaysListen by flag("always_listen", false)
     /** Any words of the owner end an answer, not only «стоп» and the name. */
     var bargeIn by flag("barge_in", true)
+    /** The talk is seen in a small window over the other apps. */
+    var panel by flag("panel", true)
     var glassesMic by flag("glasses_mic", true)
     /** Packages that get the glasses instead of the phone's camera. The root module reads this file when such an app starts. */
     private val cameraFile = java.io.File(context.applicationContext.filesDir, "camera_apps")

@@ -114,10 +114,13 @@ object ModelAnswer {
     }
 
     private const val VIDEO = "видео|запис|запиш|съемк|сним|пиши"
+    /** Where the owner is, and not where Prague is. */
+    private const val HERE = "(^| )где (же |сейчас |тут )*(я|мы)( (же|сейчас|теперь|тут|есть|стою|стоим|еду|едем|иду|идем))*$|(^| )(я|мы) (сейчас |тут )*(нахожусь|находимся|стою|стоим)( |$)|" +
+        "(мой|наш) (текущий |сейчас )?адрес|(мое|наше) (местоположение|место)|(^| )эт(о|а|от) (за )?(улиц|адрес|мест|город)|(улиц|адрес|мест|город)[а-я]* это$"
     private const val VOLUME = "гром|звук|тих|тиш|слыш|прибав|убав|ор(е|и)|крич|глух|оглох"
 
     /** Of these it is too often mistaken: the subject itself must have been named. */
-    private val about: Map<String, Regex> = listOf("time" to "врем|час", "date" to "числ|дат|день", "location" to "где (я|мы)( |$)|адрес|улиц|нахо", "battery" to "заряд|батаре|аккумул|процент|разряд",
+    private val about: Map<String, Regex> = listOf("time" to "врем|час", "date" to "числ|дат|день", "location" to HERE, "battery" to "заряд|батаре|аккумул|процент|разряд",
         "flashlight_on" to "фонар|свет|темно", "flashlight_off" to "фонар|свет", "media_play" to "(^| )(вкл|продолж|игра|запус|постав|воспр)", "media_pause" to "музык|песн|трек|плеер|пауз|мелоди|спотиф",
         "media_next" to "след|дальше|друг|перекл", "media_prev" to "пред|прошл|назад|верн", "translator_on" to "перевод", "translator_off" to "перевод",
         "meeting_on" to "конспект|встреч|разговор|записывай", "meeting_off" to "конспект|встреч",

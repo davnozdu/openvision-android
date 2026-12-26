@@ -24,6 +24,13 @@ object BargeIn {
         return if (lead >= 3) all.drop(lead).joinToString(" ") else heard.trim()
     }
 
+    /** Her own last answer from its beginning on, heard with a delay: «Поняла больше?» after «Поняла, больше так не сделаю». After a question
+     * of hers the same words may be the choice of the owner. */
+    fun echo(heard: String, answers: List<String>): Boolean {
+        val said = words(heard)
+        return said.size >= LEAST && answers.any { !it.trimEnd().endsWith("?") && words(it).take(said.size) == said }
+    }
+
     /** Asked for with every new word that is heard, while the answer stays the same. */
     @Volatile private var last: Pair<String, Set<String>> = "" to emptySet()
     private fun own(answer: String): Set<String> = last.takeIf { it.first == answer }?.second

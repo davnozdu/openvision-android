@@ -28,6 +28,7 @@ import com.davnozdu.openvision.speech.SoundFocus
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.speech.SpeechModels
 import com.davnozdu.openvision.text.Hints
+import com.davnozdu.openvision.ui.TalkPanel
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -50,6 +51,7 @@ class AssistantService : LifecycleService() {
     private var assistant: Assistant? = null
     private var listener: Listener? = null
     private var speaker: Speaker? = null
+    private var panel: TalkPanel? = null
     private var route: AudioRoute? = null
     private var starting = false
     private var listenAtOnce = false
@@ -127,6 +129,7 @@ class AssistantService : LifecycleService() {
                 isActive = true
             }
             ready = models to settings
+            panel = TalkPanel(this@AssistantService, lifecycleScope, settings)
             getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, ringing)
             launch {
                 Assistant.state.map { it.stage == Stage.LISTENING || it.stage == Stage.THINKING || it.stage == Stage.SPEAKING || it.looking }.distinctUntilChanged().collectLatest { talking ->
@@ -206,6 +209,7 @@ class AssistantService : LifecycleService() {
 
     override fun onDestroy() {
         if (ready != null) getSystemService(AudioManager::class.java).removeOnModeChangedListener(ringing)
+        panel?.close()
         buttons?.release()
         focus.give()
         assistant?.close()
