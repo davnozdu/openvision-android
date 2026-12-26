@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.CameraSource
+import com.davnozdu.openvision.camera.GlassesCamera
 import com.davnozdu.openvision.camera.Photo
 import com.davnozdu.openvision.camera.VideoRecorder
 import com.davnozdu.openvision.live.AvcTranscoder
