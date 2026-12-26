@@ -11,6 +11,7 @@ import android.provider.Settings.canDrawOverlays
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -38,6 +39,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
     private var talking = false
     private var closed = false
     private var shown = false
+    private var answered = false
     private var leaving: Job? = null
 
     private lateinit var status: TextView
@@ -68,7 +70,9 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         set(question, said.question)
         if (set(answer, said.answer)) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         scroll.visibility = answer.visibility
-        if (ended) leaving = scope.launch { delay((LEAST_MS + said.answer.length * 30L).coerceAtMost(MOST_MS)); hide() }
+        answered = said.answer.isNotEmpty()
+        // The answer has been heard to its end by now: the window has nothing more to say. Only a trouble is left to be read.
+        if (ended) { if (said.question.isEmpty() && !answered && s.error.isEmpty()) hide() else leaving = scope.launch { delay(if (s.error.isEmpty()) AFTER_MS else TROUBLE_MS); hide() } }
     }
 
     /** true: it is another text now. */
@@ -85,7 +89,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         val screen = context.resources.displayMetrics
         val place = WindowManager.LayoutParams(minOf(screen.widthPixels - dp(24), dp(480)), WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             // The keyboard and every touch beside it stay with the app underneath.
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(16); title = "Рая" }
         return try { windows.addView(view, place); shown = true; true } catch (e: RuntimeException) { Log.w("TalkPanel", "not shown", e); closed = true; false }
     }
@@ -127,6 +131,8 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
             setPadding(dp(18), dp(2), dp(6), dp(16))
             background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(0xF2101612.toInt()); setStroke(dp(1), 0xFF1F2822.toInt()) }
             setOnClickListener(open)
+            // The owner goes on with something else: the answer is still spoken, but not in the way. While she listens the window stays.
+            setOnTouchListener { _, event -> (event.action == MotionEvent.ACTION_OUTSIDE).also { if (it && answered) { closed = true; hide() } } }
             val wide = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { rightMargin = dp(12) }
             addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(question, wide)
@@ -134,5 +140,5 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         }
     }
 
-    private companion object { const val LEAST_MS = 2_500L; const val MOST_MS = 9_000L }
+    private companion object { const val AFTER_MS = 1_000L; const val TROUBLE_MS = 4_000L }
 }
