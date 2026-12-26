@@ -150,7 +150,7 @@ class HeadsetCall(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun glassesHear() = headset?.let { phone -> phone.connectedDevices.any { it.name?.contains("Meta", ignoreCase = true) == true && phone.isAudioConnected(it) } } == true
+    private fun glassesHear() = headset?.let { phone -> phone.connectedDevices.any { (Headphones.glasses(it.name) || Headphones.mine(it.name, Settings(context).headphones)) && phone.isAudioConnected(it) } } == true
 
     private fun tone(stream: Int, kind: Int, ms: Int) {
         try {

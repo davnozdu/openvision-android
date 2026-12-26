@@ -62,6 +62,7 @@ import com.davnozdu.openvision.BuildConfig
 import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.Callee
 import com.davnozdu.openvision.GestureService
+import com.davnozdu.openvision.Headphones
 import com.davnozdu.openvision.History
 import com.davnozdu.openvision.Lessons
 import com.davnozdu.openvision.Settings
@@ -86,7 +87,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), HOME("Умный дом"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), HOME("Умный дом"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Вызов касанием"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -158,7 +159,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
         Item(Icons.Speaker, "Голос помощника", NativeTts.VOICES.getOrNull(settings.voice)?.second.orEmpty()) { open(Page.VOICE) }
     }
     Title("Управление и звук")
-    Card { Item(Icons.Glasses, "Жесты на очках", Callee.of(settings.threeTaps).title) { open(Page.GESTURES) } }
+    Card { Item(Icons.Glasses, "Вызов касанием", if (settings.headphones.isEmpty()) "Очки" else "Очки и наушники") { open(Page.GESTURES) } }
     Card { Item(Icons.Home, "Умный дом", if (!settings.homeReady) "Не подключён" else if (settings.homeReadAt > 0) "Подключён" else "Не проверен") { open(Page.HOME) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
@@ -388,10 +389,29 @@ private fun Gestures(settings: Settings) {
             }
         }
     }
-    choice("Три касания дужки", settings.threeTaps) { settings.threeTaps = it }
-    choice("Два касания дужки", settings.twoTaps) { settings.twoTaps = it }
-    choice("Фраза «Hey Meta»", settings.heyMeta, "Meta AI, как обычно") { settings.heyMeta = it }
-    Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Рае» показываться поверх других приложений.")
+    choice("Очки: два касания дужки", settings.twoTaps) { settings.twoTaps = it }
+    choice("Очки: три касания дужки", settings.threeTaps) { settings.threeTaps = it }
+    choice("Очки: фраза «Hey Meta»", settings.heyMeta, "Meta AI, как обычно") { settings.heyMeta = it }
+    Note("Одно касание всегда остаётся плееру: пауза и продолжение. Жесты действуют, пока очки или выбранные наушники подключены, и не тратят батарею: микрофон закрыт. Gemini и ChatGPT работают по вашей подписке. Чтобы они открывались с телефоном в кармане, разрешите «Рае» показываться поверх других приложений.")
+    Title("Наушники, с которых можно звать")
+    val paired = remember { Headphones.paired(context) }
+    var chosen by remember { mutableStateOf(settings.headphones) }
+    if (paired.isEmpty()) Note("Сопряжённых наушников нет. Подключите их в настройках Bluetooth и вернитесь сюда.")
+    else Card {
+        paired.forEachIndexed { i, k ->
+            if (i > 0) Divider()
+            Toggle(k.title, k.names.any { it in chosen }) { on ->
+                chosen = if (on) chosen + k.names else chosen - k.names
+                settings.headphones = chosen
+                GestureService.refresh(context)
+            }
+        }
+    }
+    if (chosen.isNotEmpty()) {
+        choice("Наушники: два касания", settings.twoPresses) { settings.twoPresses = it }
+        choice("Наушники: три касания", settings.threePresses) { settings.threePresses = it }
+        Note("Два касания обычно включают следующий трек, три предыдущий: такое переключение должно быть включено в приложении самих наушников. Жест, отданный помощнику, треки больше не переключает. Снимает «Рая» тогда камерой телефона. Если подключены и очки, и наушники, действуют жесты и микрофон очков.")
+    }
 }
 
 @Composable

@@ -54,7 +54,7 @@ class GestureService : LifecycleService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("gestures", "Жесты на очках", NotificationManager.IMPORTANCE_MIN))
-        val note = NotificationCompat.Builder(this, "gestures").setSmallIcon(R.drawable.ic_glasses).setOngoing(true).setContentTitle("Жесты на очках включены").build()
+        val note = NotificationCompat.Builder(this, "gestures").setSmallIcon(R.drawable.ic_glasses).setOngoing(true).setContentTitle("Вызов касанием включён").build()
         try {
             ServiceCompat.startForeground(this, 5, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: RuntimeException) { Log.e(TAG, "cannot start", e); stopSelf(); return START_NOT_STICKY }
@@ -71,9 +71,9 @@ class GestureService : LifecycleService() {
         return START_STICKY
     }
 
-    /** Without the glasses the buttons of other headphones and of a car stay as they are. */
+    /** The buttons of a car and of headphones that were not chosen stay as they are. */
     private fun look() {
-        val near = SoundService.glasses(audio)
+        val near = SoundService.glasses(audio) || Headphones.near(audio, Settings(this))
         if (near != listening) listening = listen(near) && near
         if (near) headset.ready()
     }
@@ -110,19 +110,24 @@ class GestureService : LifecycleService() {
             return true
         }
         val settings = Settings(this)
+        // Android does not say whose button it was: while the glasses are there, it is theirs.
+        val glasses = SoundService.glasses(audio)
+        if (!glasses && !Headphones.near(audio, settings)) return false
+        val two = Callee.of(if (glasses) settings.twoTaps else settings.twoPresses)
+        val three = Callee.of(if (glasses) settings.threeTaps else settings.threePresses)
         // Three unhurried taps come as one and two.
-        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && now - onceAt < SLOW_MS && Callee.of(settings.threeTaps) != Callee.PLAYER) {
-            Log.i(TAG, "one and two taps: ${settings.threeTaps}")
+        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && now - onceAt < SLOW_MS && three != Callee.PLAYER) {
+            Log.i(TAG, "one and two taps: ${three.id}")
             taken = event.keyCode
             if (oncePlayed) { passUntil = now + 300; audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)); audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)) }
             onceAt = 0
-            call(Callee.of(settings.threeTaps), if (oncePlayed) 350 else 0)
+            call(three, if (oncePlayed) 350 else 0)
             return true
         }
         if (once) { onceAt = now; oncePlayed = event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY }
         val callee = when (event.keyCode) {
-            KeyEvent.KEYCODE_MEDIA_NEXT -> Callee.of(settings.twoTaps)
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> Callee.of(settings.threeTaps)
+            KeyEvent.KEYCODE_MEDIA_NEXT -> two
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> three
             else -> Callee.PLAYER
         }
         Log.i(TAG, "${KeyEvent.keyCodeToString(event.keyCode)}: ${callee.id}")
@@ -158,7 +163,8 @@ class GestureService : LifecycleService() {
         fun refresh(context: Context) {
             val settings = Settings(context)
             val intent = Intent(context, GestureService::class.java)
-            val wanted = Callee.of(settings.twoTaps) != Callee.PLAYER || Callee.of(settings.threeTaps) != Callee.PLAYER || Callee.of(settings.heyMeta) != Callee.PLAYER
+            val wanted = Callee.of(settings.twoTaps) != Callee.PLAYER || Callee.of(settings.threeTaps) != Callee.PLAYER || Callee.of(settings.heyMeta) != Callee.PLAYER ||
+                settings.headphones.isNotEmpty() && (Callee.of(settings.twoPresses) != Callee.PLAYER || Callee.of(settings.threePresses) != Callee.PLAYER)
             if (!wanted || !allowed(context) || context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) { context.stopService(intent); return }
             try { ContextCompat.startForegroundService(context, intent) } catch (e: RuntimeException) { Log.w(TAG, "not now", e) }
         }

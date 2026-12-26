@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.core.content.ContextCompat
+import com.davnozdu.openvision.Headphones
 
 /** The microphone of the glasses is an ordinary Bluetooth headset microphone (HFP); it has to be asked for. */
 class AudioRoute(private val context: Context, private val hungUp: () -> Unit) {
@@ -28,13 +29,15 @@ class AudioRoute(private val context: Context, private val hungUp: () -> Unit) {
     }
 
     /** Returns the name of the headset now in use, or null for the phone's microphone. */
-    fun open(glassesMic: Boolean): String? {
+    fun open(glassesMic: Boolean, headphones: Set<String> = emptySet()): String? {
         close()
-        if (!glassesMic) return null
         val headsets = audio.availableCommunicationDevices.filter {
             it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
         }
-        val chosen = headsets.firstOrNull { GLASSES.containsMatchIn(it.productName) } ?: headsets.firstOrNull() ?: return null
+        val mine = headsets.firstOrNull { Headphones.mine(it.productName, headphones) }
+        // The glasses first, then the chosen headphones, then whatever there is.
+        val chosen = if (glassesMic) headsets.firstOrNull { Headphones.glasses(it.productName) } ?: mine ?: headsets.firstOrNull() ?: return null
+            else mine?.takeIf { headsets.none { h -> Headphones.glasses(h.productName) } } ?: return null
         audio.mode = AudioManager.MODE_IN_COMMUNICATION
         if (!audio.setCommunicationDevice(chosen)) { audio.mode = AudioManager.MODE_NORMAL; return null }
         headset = chosen
@@ -50,6 +53,4 @@ class AudioRoute(private val context: Context, private val hungUp: () -> Unit) {
         audio.mode = AudioManager.MODE_NORMAL
         headset = null
     }
-
-    private companion object { val GLASSES = Regex("ray-?ban|meta|oakley", RegexOption.IGNORE_CASE) }
 }

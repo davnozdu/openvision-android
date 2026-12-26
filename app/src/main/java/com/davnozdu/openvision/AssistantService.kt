@@ -141,7 +141,7 @@ class AssistantService : LifecycleService() {
         val (models, settings) = ready ?: return
         val brain = assistant ?: return
         val audio = AudioRoute(this, ::hungUp).also { route = it }
-        val headset = audio.open(settings.glassesMic)
+        val headset = audio.open(settings.glassesMic, settings.headphones)
         speaker?.headset = audio.headset
         fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
         listener = Listener(models, audio.headset,

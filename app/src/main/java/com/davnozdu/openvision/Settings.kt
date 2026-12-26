@@ -105,6 +105,12 @@ class Settings(context: Context) {
     /** Whom two and three taps on the temple call, see [GestureService]. */
     var twoTaps by text("two_taps", "player")
     var threeTaps by text("three_taps", "gemini")
+    /** Names of the headphones from which she can be called too, see [Headphones]; their taps have a choice of their own. */
+    var headphones: Set<String>
+        get() = prefs.getString("headphones", null).orEmpty().lines().filter { it.isNotEmpty() }.toSet()
+        set(v) = prefs.edit().putString("headphones", v.joinToString("\n")).apply()
+    var twoPresses by text("two_presses", "ochki")
+    var threePresses by text("three_presses", "player")
     /** The glasses themselves wait for the phrase; the root module sees that they heard it. */
     var heyMeta by text("hey_meta", "ochki")
     /** Its owner turned the assistant on and has not turned it off: it comes back by itself. */
