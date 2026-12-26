@@ -73,6 +73,8 @@ data class AssistantState(
     val onAir: String = "",
     /** Since when the sound is being written, 0: it is not. */
     val dictating: Long = 0,
+    /** A picture is with the AI, and its answer is still to be spoken. */
+    val looking: Boolean = false,
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -89,6 +91,8 @@ class Assistant(
     private var window: Job? = null
     /** Pictures that are being taken, and the camera mode that is being turned on: neither may lose the connection. */
     private var shots = 0
+    /** Questions about a picture whose answers are on their way. */
+    private var looks = 0
     private var opening = false
     private var picture: Photo? = null
     private var asked = false
@@ -833,6 +837,8 @@ class Assistant(
             }
         }
         if (taking != null) shooting = taking
+        // Music stays silent until the answer, but not for ever: over Bluetooth a picture may take a minute.
+        val quiet = scope.launch { try { looks++; state.update { it.copy(looking = true) }; delay(QUIET_MS) } finally { if (--looks == 0) state.update { it.copy(looking = false) } } }
         scope.launch {
             val said = StringBuilder()
             val began = SystemClock.elapsedRealtime()
@@ -853,7 +859,7 @@ class Assistant(
             } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); said.clear(); said.append("Камера очков не отвечает, снимка нет.") }
             Log.i(TAG, "answer about the picture after ${SystemClock.elapsedRealtime() - began} ms")
             if (said.isNotBlank() && talk == startedAt) aloud(said.toString())
-        }
+        }.invokeOnCompletion { quiet.cancel() }
     }
 
     /** Something that was got ready aside: after whoever is speaking now, and then the microphone stays closed. */
@@ -1208,6 +1214,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
     companion object {
         private const val TAG = "Assistant"
         private const val PENDING_MS = 30_000L
+        private const val QUIET_MS = 25_000L
         /** So long she may think without a word. */
         private const val SILENCE_MS = 15_000L
         /** What the phone does by itself. */

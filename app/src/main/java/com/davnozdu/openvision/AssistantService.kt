@@ -119,7 +119,7 @@ class AssistantService : LifecycleService() {
             }
             ready = models to settings
             launch {
-                Assistant.state.map { it.stage == Stage.LISTENING || it.stage == Stage.THINKING || it.stage == Stage.SPEAKING }.distinctUntilChanged().collectLatest { talking ->
+                Assistant.state.map { it.stage == Stage.LISTENING || it.stage == Stage.THINKING || it.stage == Stage.SPEAKING || it.looking }.distinctUntilChanged().collectLatest { talking ->
                     // Music comes back once the call channel is closed: before that it would sound like a telephone.
                     if (talking) focus.take() else { delay(800); focus.give() }
                 }
