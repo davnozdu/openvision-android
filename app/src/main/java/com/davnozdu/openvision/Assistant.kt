@@ -1228,7 +1228,7 @@ class Assistant(
             speaker.awaitSilence()
             forgetHeard()
             // Whoever has got an answer turns to other people, and what they say is not for her: she waits only for an answer to her own question.
-            val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.trimEnd().endsWith("?") } == true
+            val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.removeSuffix(cited).trimEnd().endsWith("?") } == true
             val over = !dialog && (fulfilled || !asks && (ordered || !awaited && !settings.talkOn))
             awaited = false
             asking = put
@@ -1288,8 +1288,9 @@ class Assistant(
                 fulfilled = true
                 return
             }
-            // Google's answer is told as it is: asking the AI to tell it again would cost as much time once more.
-            val query = calls.singleOrNull()?.takeIf { it.name == "web_search" && shown == null && reply.content.isBlank() }?.arguments?.optString("query")
+            // Google's answer is told as it is: asking the AI to tell it again would cost as much time once more. When other things
+            // were looked at before, the AI puts them together itself.
+            val query = calls.singleOrNull()?.takeIf { step == 1 && it.name == "web_search" && shown == null && reply.content.isBlank() }?.arguments?.optString("query")
             if (query != null && settings.googles && google(question, "Искать: $query" + if (facts.isEmpty()) "" else "\n\n$facts", onText)) return
             if (reply.content.isNotBlank()) onText("\n")
             var snap: Photo? = null

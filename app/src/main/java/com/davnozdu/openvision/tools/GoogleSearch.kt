@@ -45,7 +45,7 @@ object GoogleSearch {
     private class Gone(message: String) : LlmException(message)
 
     private suspend fun stream(key: String, body: JSONObject, onText: suspend (String) -> Unit): Found =
-        LlmClient.request("$BASE/$model:streamGenerateContent?alt=sse", key, body, ::explain, connectMs = 8_000, readMs = 20_000, header = "x-goog-api-key") { connection ->
+        LlmClient.request("$BASE/$model:streamGenerateContent?alt=sse", key, body, ::explain, connectMs = 5_000, readMs = 10_000, header = "x-goog-api-key") { connection ->
             val all = Gathered()
             connection.inputStream.bufferedReader().use { reader ->
                 while (true) {

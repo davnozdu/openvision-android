@@ -36,7 +36,7 @@ class Tools(private val context: Context, private val settings: Settings) {
     }
 
     suspend fun run(name: String, args: JSONObject): String = when (name) {
-        "web_search" -> (if (settings.searchKey.isEmpty()) byPlan(args.optString("query")) else null) ?: WebSearch.search(args.optString("query"), settings.searchKey)
+        "web_search" -> (if (settings.searchKey.isEmpty()) byGoogle(args.optString("query")) ?: byPlan(args.optString("query")) else null) ?: WebSearch.search(args.optString("query"), settings.searchKey)
         "calculate" -> try { Sums.count(args.optString("expression")).let { Sums.aloud(it)?.removeSuffix(".") ?: it.round(java.math.MathContext(15)).toString() } } catch (e: ArithmeticException) { "Не посчитано: ${e.message}" }
         "set_reminder" -> remind(args)
         "list_reminders" -> Reminders.load(context).sortedBy { it.at }.joinToString("\n") { "№${it.id}, ${time(it.at)}: ${it.text}" }.ifEmpty { "Напоминаний нет" }
@@ -58,11 +58,23 @@ class Tools(private val context: Context, private val settings: Settings) {
         else -> "Нет такого инструмента"
     }
 
+    /** For the AI, which goes on with it. */
+    private suspend fun byGoogle(query: String): String? {
+        if (!settings.googles) return null
+        return try {
+            GoogleSearch.ask(settings.googleKey, FIND, emptyList(), query) {}.also { settings.health.well(Settings.GOOGLE) }.text
+        } catch (e: java.io.IOException) {
+            android.util.Log.i("Tools", "Google did not look it up: ${e.message}")
+            if (e is com.davnozdu.openvision.llm.LlmException) settings.health.ill(Settings.GOOGLE, 60 * 60_000L, e.message.orEmpty())
+            null
+        }
+    }
+
     /** Looked up by ChatGPT within its plan; null when there is none, or it does not answer. */
     private suspend fun byPlan(query: String): String? {
         val plan = settings.planned() ?: return null
         val search = JSONArray(LIST.toString()).let { all -> (0 until all.length()).map(all::getJSONObject).filter { it.getJSONObject("function").getString("name") == "web_search" } }
-        val asked = listOf(JSONObject().put("role", "system").put("content", "Найди в интернете и коротко перечисли найденное по-русски. Не отвечай по памяти."), JSONObject().put("role", "user").put("content", query))
+        val asked = listOf(JSONObject().put("role", "system").put("content", FIND), JSONObject().put("role", "user").put("content", query))
         return try { withTimeoutOrNull(PLAN_MS) { plan.reply(asked, JSONArray(search)) {}.content.trim().ifEmpty { null } } } catch (e: java.io.IOException) { android.util.Log.i("Tools", "ChatGPT did not look it up: ${e.message}"); null }
     }
 
@@ -136,6 +148,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 
     companion object {
         private const val FACTS_MS = 1500L
+        private const val FIND = "Найди в интернете и коротко перечисли найденное по-русски. Не отвечай по памяти."
         private const val PLAN_MS = 12_000L
         /** What the phone does alone, for a phrase that it did not understand itself: then it learns this phrase. */
         private val COMMAND = JSONObject().put("type", "function").put("function", JSONObject().put("name", "phone_command")
