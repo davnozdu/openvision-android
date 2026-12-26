@@ -68,7 +68,13 @@ class ViewfinderActivity : ComponentActivity(), SurfaceHolder.Callback {
         } catch (e: IllegalArgumentException) { android.util.Log.w("Viewfinder", "no such size", e) }
         GlassesCamera.overWifi = intent.getBooleanExtra("full", true)
         GlassesCamera.rate = intent.getIntExtra("fps", 0)
-        GlassesCamera.wish(intent.getIntExtra("steady", 0), intent.getIntExtra("filmed", 0))
+        // «before»: messages to the glasses ahead of the request for video, «27-1a05…,28-0801»: the kind and the bytes.
+        val before = intent.getStringExtra("before").orEmpty().split(',').mapNotNull { one ->
+            val bytes = one.substringAfter('-', "").chunked(2).map { it.toIntOrNull(16)?.toByte() ?: return@mapNotNull null }
+            one.substringBefore('-').toIntOrNull()?.to(bytes.toByteArray())
+        }
+        GlassesCamera.wish(intent.getIntExtra("steady", 0), intent.getIntExtra("filmed", 0), intent.getIntExtra("key", 0),
+            if (intent.hasExtra("photos")) intent.getBooleanExtra("photos", true) else null, before)
         intent.getIntExtra("wide", 0).let { if (it in 200..4000) GlassesCamera.size = it to intent.getIntExtra("high", it * 16 / 9) }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {

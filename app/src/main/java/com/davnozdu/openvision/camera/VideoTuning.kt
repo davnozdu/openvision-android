@@ -10,8 +10,12 @@ internal object VideoTuning {
     private const val TAG = "VideoTuning"
     private const val PROTOS = "com.meta.media.stream.proto"
 
-    /** [steady]: 1 none, 2 and 3 the glasses' own ways; the SDK takes 2. */
-    data class Wish(val steady: Int, val filmed: Int)
+    /** [steady]: 1 none, 2 and 3 the glasses' own ways; the SDK takes 2. [key]: seconds between whole pictures, 0 as the SDK has it.
+     * [photos]: whether a photo may be asked for while the video runs, null as the SDK has it. [before]: messages sent ahead of the request,
+     * their kind and bytes; for measuring. */
+    class Wish(val steady: Int, val filmed: Int, val key: Int = 0, val photos: Boolean? = null, val before: List<Pair<Int, ByteArray>> = emptyList()) {
+        override fun toString() = "steady $steady, filmed $filmed, key $key, photos $photos, before ${before.map { it.first }}"
+    }
 
     /** Waits for the link of [stream] and puts itself in between. Whatever is not as expected, the SDK's own request stays. */
     suspend fun apply(stream: Any, wish: Wish) {
@@ -21,6 +25,12 @@ internal object VideoTuning {
                 @Suppress("UNCHECKED_CAST")
                 val usual = transport?.field("onCoordinationMessage") as? (Int, ByteArray) -> Unit
                 if (transport != null && usual != null) {
+                    // The SDK tells the glasses of it with its first message, which is still to come.
+                    wish.photos?.let {
+                        val data = stream.field("coordinator")!!.field("streamingStateData")!!
+                        Log.i(TAG, "photos during the video: ${data.call("getPhotoCaptureEnabled")}, now $it")
+                        data.javaClass.getMethod("setPhotoCaptureEnabled", Boolean::class.javaPrimitiveType).invoke(data, it)
+                    }
                     transport.put("onCoordinationMessage", Between(stream, transport, usual, wish))
                     return
                 }
@@ -52,22 +62,25 @@ internal object VideoTuning {
             usual(kind, payload)
         }
 
+        private fun send(kind: Int, bytes: ByteArray) {
+            transport.javaClass.getMethod("sendCoordinationMessage", Int::class.javaPrimitiveType, ByteArray::class.java).invoke(transport, kind, bytes)
+        }
+
         private fun ask(wish: Wish) {
+            wish.before.forEach { (kind, bytes) -> send(kind, bytes) }
             val format = stream.field("videoFormat")!!
             fun number(name: String) = format.field(name) as Int
             val config = builder("VideoConfig")
             config.set("setMime", "video/hevc")
             config.set("setWidth", number("width")); config.set("setHeight", number("height"))
             config.set("setBitrate", number("bitRate")); config.set("setFrameRate", number("frameRate"))
-            config.set("setIFrameInterval", number("iFrameInterval"))
+            config.set("setIFrameInterval", if (wish.key > 0) wish.key else number("iFrameInterval"))
             config.set("setEisModeValue", wish.steady)
             if (wish.filmed > 0) config.set("setCaptureFrameRate", wish.filmed)
             val request = builder("ConfigureVideoStreamRequest")
             request.set("setEnabled", true)
             request.set("setConfig", config.done())
-            val bytes = request.done().let { it.javaClass.getMethod("toByteArray").invoke(it) as ByteArray }
-            transport.javaClass.getMethod("sendCoordinationMessage", Int::class.javaPrimitiveType, ByteArray::class.java)
-                .invoke(transport, type("MESSAGE_TYPE_CONFIGURE_VIDEO_STREAM_REQUEST"), bytes)
+            send(type("MESSAGE_TYPE_CONFIGURE_VIDEO_STREAM_REQUEST"), request.done().let { it.javaClass.getMethod("toByteArray").invoke(it) as ByteArray })
         }
     }
 

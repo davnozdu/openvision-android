@@ -442,7 +442,9 @@ class GlassesCamera(
         @Volatile var rate = 0
         /** What is asked of the glasses past the SDK, see [VideoTuning]; null: nothing. */
         @Volatile private var wish: VideoTuning.Wish? = null
-        fun wish(steady: Int, filmed: Int) { wish = if (steady in 1..4) VideoTuning.Wish(steady, filmed) else null }
+        fun wish(steady: Int, filmed: Int, key: Int = 0, photos: Boolean? = null, before: List<Pair<Int, ByteArray>> = emptyList()) {
+            wish = if (steady in 1..4) VideoTuning.Wish(steady, filmed, key, photos, before) else null
+        }
         /** After a failure Wi-Fi is left alone for a while: waiting for it takes 15 seconds. */
         @Volatile private var bluetoothUntil = 0L
         private const val WIFI_AGAIN_MS = 5 * 60_000L
