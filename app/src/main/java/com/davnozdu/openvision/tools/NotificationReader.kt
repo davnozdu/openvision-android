@@ -24,6 +24,11 @@ class NotificationReader : NotificationListenerService() {
 
     companion object {
         @Volatile private var now: NotificationReader? = null
+        /** false: Android has not connected it. */
+        fun calm(on: Boolean): Boolean {
+            (now ?: return false).requestInterruptionFilter(if (on) INTERRUPTION_FILTER_PRIORITY else INTERRUPTION_FILTER_ALL)
+            return true
+        }
         fun read(from: String): List<String>? = now?.read(from)
     }
 }

@@ -39,6 +39,9 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
 
     fun forModel(detailed: Boolean): ByteArray = forModel(if (detailed) DETAILED_SIDE else MAX_SIDE)
 
+    /** For what is seen without small letters: a fraction of the megabytes, and the answer comes sooner. */
+    fun light(): ByteArray = forModel(LIGHT_SIDE)
+
     /** Every dot of it, for small print. */
     fun whole(): ByteArray = forModel(Int.MAX_VALUE, 92)
 
@@ -72,6 +75,7 @@ class Photo(private val source: ImageDecoder.Source, private val original: ByteA
 
     companion object {
         private const val MAX_SIDE = 1280
+        private const val LIGHT_SIDE = 1600
         /** For small print: menus, documents, price tags. */
         private const val DETAILED_SIDE = 2560
         fun of(bytes: ByteArray, mime: String) = Photo(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), bytes, mime)

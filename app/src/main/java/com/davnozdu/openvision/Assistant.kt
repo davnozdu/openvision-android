@@ -17,7 +17,9 @@ import com.davnozdu.openvision.speech.Dictaphone
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
 import com.davnozdu.openvision.text.HomePhrase
+import com.davnozdu.openvision.text.Kept
 import com.davnozdu.openvision.text.Keyword
+import com.davnozdu.openvision.text.Term
 import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.SpeechText
 import com.davnozdu.openvision.text.AssistantName
@@ -36,7 +38,9 @@ import com.davnozdu.openvision.text.Wording
 import com.davnozdu.openvision.llm.CommandModel
 import com.davnozdu.openvision.tools.Access
 import com.davnozdu.openvision.tools.Actions
+import com.davnozdu.openvision.tools.Player
 import com.davnozdu.openvision.tools.Reminders
+import com.davnozdu.openvision.tools.Switches
 import com.davnozdu.openvision.tools.Tools
 import java.io.IOException
 import java.time.LocalDateTime
@@ -49,6 +53,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.toList
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +157,7 @@ class Assistant(
         // Switched while nobody talks: at once. After a talk [listenOrWait] looks at the setting itself.
         scope.launch { always.collect { on -> if (on != null && !busy() && window?.isActive != true) { listenOrWait(); if (on) microphone(true) } } }
         if (settings.homeReady) scope.launch { try { Things.load(context) } catch (e: IOException) { Log.w(TAG, "the home not read", e) } }
+        scope.launch { try { Notes.fresh(context) } catch (e: IOException) { Log.w(TAG, "notes not read", e) } }
         scope.launch { try { Lessons.load(context) } catch (e: IOException) { Log.w(TAG, "lessons not read", e) } }
     }
 
@@ -197,6 +204,7 @@ class Assistant(
         }
         if (!busy() && agreed(called ?: text)) return
         if (!busy() && judged(called ?: text, called != null)) return
+        if (!busy() && termed(called ?: text)) return
         if (meeting != null && !busy()) {
             // At a meeting everything is written down and nothing is answered.
             if (VoiceCommand.of(called ?: text) == VoiceCommand.MEETING_OFF) meeting(false) else scope.launch { note(text) }
@@ -251,6 +259,8 @@ class Assistant(
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
         if (dictaphone != null) { dictate(false); return }
+        tail.clear()
+        Keyword.dictating = false
         begun = ""
         pending = null
         homeAsked = null
@@ -292,7 +302,7 @@ class Assistant(
 
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
-        if (!busy()) speaker.loudness.hear(pcm, n)
+        if (!busy()) { speaker.loudness.hear(pcm, n); tail.add(pcm, n) }
         if (unheard) for (i in 0 until n) if (pcm[i] > peak) peak = pcm[i].toInt()
         dictaphone?.let { d ->
             // Her own «Записываю» is not a part of it.
@@ -532,6 +542,67 @@ class Assistant(
         return true
     }
 
+    /** The last minute and a half, for what is told to be kept. */
+    private val tail = com.davnozdu.openvision.speech.Tail(90)
+    /** She has asked for how long to keep this one. */
+    private var keeping: Note? = null
+
+    /** The answer to «На сколько запомнить?». Anything else is a new request, and a month stays. */
+    private fun termed(text: String): Boolean {
+        val note = keeping ?: return false
+        keeping = null
+        val term = Term.answer(text) ?: return false
+        fulfilled = true
+        run { Notes.save(context, note.copy(until = until(term))); say("Помню ${term.aloud(LocalDateTime.now())}.") }
+        return true
+    }
+
+    private fun until(term: Term) = term.until(LocalDateTime.now())?.atZone(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: Note.FOREVER
+
+    private suspend fun keep(command: LocalCommand.Keep) {
+        val term = command.term ?: Term.usual(command.text)
+        val at = System.currentTimeMillis()
+        val text = command.text.replaceFirstChar { it.uppercaseChar() }
+        val note = Note(at, text.take(60), text, until = until(term ?: Term.MONTH))
+        // So long the phrase may have lasted, with its pauses.
+        val sound = tail.take(5 + command.text.split(' ').size * 0.8f)
+        withContext(Dispatchers.IO) { try {
+            java.nio.ByteBuffer.allocate(sound.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN).also { it.asShortBuffer().put(sound) }.array().let { Notes.sound(context, at).writeBytes(it) }
+        } catch (e: IOException) { Log.w(TAG, "the sound not kept", e) } }
+        Notes.save(context, note)
+        // A number is read back: a mistake is heard at once.
+        val back = if (Kept.number(text)) "Записала: $text. " else ""
+        if (term == null) { keeping = note; say(back + "На сколько запомнить?") } else say(back + "Запомнила ${term.aloud(LocalDateTime.now())}.")
+    }
+
+    private suspend fun recall(command: LocalCommand.Recall) {
+        val all = Notes.fresh(context).filter { it.kept }
+        val found = if (command.about.isEmpty()) all else Kept.about(command.about, all.map { it.text }).toSet().let { texts -> all.filter { it.text in texts } }
+        if (found.isEmpty()) { say(if (all.isEmpty()) "Пока ничего не помню." else "Такого не помню."); return }
+        if (command.sound) { line(false, found.first().text); state.update { it.copy(stage = Stage.SPEAKING) }; if (!played(found.first())) speaker.say(SpeechText.prepare("Звука не осталось. " + found.first().text)); return }
+        say(found.take(5).joinToString(". ") { it.text } + if (found.size > 5) ". И ещё ${found.size - 5}." else ".")
+        if (found.size == 1 && Kept.number(found[0].text)) played(found[0])
+    }
+
+    private suspend fun played(note: Note): Boolean {
+        val bytes = withContext(Dispatchers.IO) { try { Notes.sound(context, note.at).readBytes() } catch (_: IOException) { null } } ?: return false
+        if (bytes.isEmpty()) return false
+        val pcm = ShortArray(bytes.size / 2).also { java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
+        speaker.heard(pcm)
+        return true
+    }
+
+    private suspend fun forget(about: String) {
+        val all = Notes.fresh(context).filter { it.kept }
+        val texts = Kept.about(about, all.map { it.text }).toSet()
+        val found = all.filter { it.text in texts }
+        when (found.size) {
+            0 -> say("Такого и не помню.")
+            1 -> { Notes.delete(context, found[0].at); say("Забыла: ${found[0].text}.") }
+            else -> say("Помню несколько: " + found.take(4).joinToString("; ") { it.text } + ". Скажите точнее, что забыть.")
+        }
+    }
+
     /** «Да» to «Выполнить?»: only the very next words count. */
     private fun agreed(text: String): Boolean {
         val phrase = homeAsked ?: return false
@@ -568,6 +639,8 @@ class Assistant(
 
     private fun handle(said: String) {
         doubt = null
+        keeping = null
+        Keyword.dictating = false
         if (Keyword.over(said)) { hangUp(); return }
         // Without a smart home «дом» is a word like any other.
         val found = Keyword.of(said)?.takeIf { it.word != Keyword.HOME || settings.homeReady }
@@ -584,6 +657,7 @@ class Assistant(
             pending = found.word
             pendingUntil = SystemClock.elapsedRealtime() + PENDING_MS
             if (found.word == Keyword.PHONE) warmPhone()
+            if (found.word == Keyword.KEEP) { Keyword.dictating = true; tail.clear() }
             speaker.chime()
             keepListening()
             return
@@ -602,12 +676,16 @@ class Assistant(
         if (key == Keyword.HOME) { home(text); return }
         if (key == Keyword.PHONE) { byPhone(text); return }
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
+        // «Запомни это» is for the AI, which knows what was talked about.
+        if (key == Keyword.KEEP) { Kept.of("запомни $text").let { perform(if (found != null) said else "Запомни: $text", Understood(local = it)) }; return }
         // «Диктофон, выключи» and the like are orders.
         if (key == Keyword.SOUND) { if (text.isEmpty()) perform(text, Understood(voice = VoiceCommand.DICTATE)) else perform(said, Understood(voice = VoiceCommand.of(said))); return }
         if (key == Keyword.NOTE) { perform(text, Understood(local = LocalCommand.TakeNote(text))); return }
         // In a dialog only what is called a command is one.
         if (dialog && !ordered) { perform(text, Understood(VoiceCommand.of(text)?.takeIf { it == VoiceCommand.STOP || it == VoiceCommand.END })); return }
         LocalCommand.lens(text).let { (bare, phone) -> if (phone == true && VoiceCommand.of(bare) == VoiceCommand.RECORD) { record(true, phone = true); return } }
+        // Something of the owner's own that she was told to remember: found on the phone, without the network.
+        Kept.answer(text, Notes.items.value.orEmpty().filter { it.kept && it.until > System.currentTimeMillis() }.map { it.text })?.let { perform(text, Understood(local = LocalCommand.Recall(it))); return }
         // About a picture: only the AI can see.
         if (LocalCommand.last(text) || LocalCommand.look(text)) { perform(text, Understood()); return }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
@@ -616,6 +694,12 @@ class Assistant(
         val first = Wording.understand(context, text, lessons)
         val known = LocalCommand.whole(text, first)
         if (first.known && !known.known) { Log.i(TAG, "more than a command, for the AI"); perform(text, known); return }
+        if (!known.known) Learned.guess(lessons, text)?.let { (name, meant) ->
+            if (!ordered && meant.local !is LocalCommand.Media) doubt = Doubt(text, name, meant)
+            Log.i(TAG, "confirmed before, asked once more: $name")
+            perform(text, meant)
+            return
+        }
         if (known.known || !settings.ownModel || !CommandModel.file(context).exists()) { perform(text, known); return }
         window?.cancel(); answer?.cancel()
         state.update { it.copy(stage = Stage.THINKING, live = "", error = "") }
@@ -700,10 +784,11 @@ class Assistant(
             VoiceCommand.OFF_AIR -> { onAir(false); return }
             null -> Unit
         }
-        line(true, text)
+        // What is kept has its own place, and is not a talk.
+        if (understood.local !is LocalCommand.Keep) line(true, text)
         val local = understood.local?.takeIf { possible(it) }
         run {
-            if (local != null && inTime { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            if (local != null && inTime { fulfil(local, text) }) { fulfilled = keeping == null; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             if (later(text)) {
                 val byPhone = !LocalCommand.last(text) && lens(LocalCommand.lens(text).second) === phoneCamera
@@ -784,6 +869,16 @@ class Assistant(
             }
             is LocalCommand.Cancel -> say((if (command.kind == LocalCommand.Kind.ALARM) Actions.cancelAlarm(context, command) else tools.cancel(command)) ?: return false)
             LocalCommand.ListReminders -> say(tools.remindersAloud())
+            is LocalCommand.Calm -> Switches.calm(context, command.on).let { if (it == null) done(if (command.on) "«Не беспокоить» включён." else "«Не беспокоить» выключен.") else say(it) }
+            is LocalCommand.Wifi -> Switches.wifi(context, command.on).let { if (it == null) done(if (command.on) "Wi-Fi включён." else "Wi-Fi выключен.") else say(it) }
+            is LocalCommand.Bright -> Switches.bright(context, "bright-${command.percent}").let { if (it == null) done("Яркость ${command.percent} %.") else say(it) }
+            is LocalCommand.Brighter -> Switches.bright(context, if (command.more) "brighter" else "darker").let { if (it == null) done(if (command.more) "Ярче." else "Темнее.") else say(it) }
+            is LocalCommand.Seek -> Player.seek(context, command.seconds).let { if (it == null) done(if (command.seconds < 0) "Перемотала назад." else "Перемотала вперёд.") else say(it) }
+            LocalCommand.Playing -> say(Player.playing(context))
+            is LocalCommand.Sleep -> { Player.sleep(context, command.minutes); say(if (command.minutes == 0) "Таймер сна отменён." else "Остановлю через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".") }
+            is LocalCommand.Keep -> keep(command)
+            is LocalCommand.Forget -> forget(command.about)
+            is LocalCommand.Recall -> recall(command)
             is LocalCommand.FindNotes -> say(tools.noteAloud(command.about) ?: return false)
             is LocalCommand.Call -> {
                 // Nobody is rung up unless the phrase itself has the order in it.
@@ -888,7 +983,10 @@ class Assistant(
         // Music stays silent until the answer, but not for ever: over Bluetooth a picture may take a minute.
         val quiet = scope.launch { try { looks++; state.update { it.copy(looking = true) }; delay(QUIET_MS) } finally { if (--looks == 0) state.update { it.copy(looking = false) } } }
         scope.launch {
-            val said = StringBuilder()
+            // Spoken as it comes, not when all of it is there.
+            val words = Channel<String>(Channel.UNLIMITED)
+            var trouble = ""
+            var speaking = false
             val began = SystemClock.elapsedRealtime()
             try {
                 val photo = if (taking != null) taking.await() else {
@@ -900,27 +998,38 @@ class Assistant(
                 // Another talk has begun: the picture is in the gallery, but its question is over.
                 if (talk != startedAt) return@launch
                 Log.i(TAG, "picture for the question after ${SystemClock.elapsedRealtime() - began} ms")
-                if (withTimeoutOrNull(READ_MS) { converse(question, photo, if (!fresh) "" else if (stored) "Снимок к этой просьбе уже сделан и сохранён в галерею" else if (save) "Снимок к этой просьбе сделан, но в галерею он не сохранился: скажи об этом" else "Снимок к этой просьбе уже сделан") { said.append(it) }; true } == null) { said.clear(); said.append("Про снимок ответить не получилось: ИИ долго молчит.") }
-            } catch (e: CameraException) { said.clear(); said.append(e.message.orEmpty())
-            } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); said.clear(); said.append("Про снимок ответить не получилось: нет связи с ИИ.")
-            } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); said.clear(); said.append("Про снимок ответить не получилось.")
-            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); said.clear(); said.append("Камера очков не отвечает, снимка нет.") }
+                if (withTimeoutOrNull(READ_MS) { converse(question, photo, if (!fresh) "" else if (stored) "Снимок к этой просьбе уже сделан и сохранён в галерею" else if (save) "Снимок к этой просьбе сделан, но в галерею он не сохранился: скажи об этом" else "Снимок к этой просьбе уже сделан") { delta ->
+                        if (!speaking && delta.isNotBlank() && talk == startedAt) { speaking = true; Log.i(TAG, "first words about the picture after ${SystemClock.elapsedRealtime() - began} ms"); scope.launch { aloud(words) } }
+                        words.trySend(delta)
+                    }; true } == null) trouble = "Про снимок ответить не получилось: ИИ долго молчит."
+            } catch (e: CameraException) { trouble = e.message.orEmpty()
+            } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); trouble = "Про снимок ответить не получилось: нет связи с ИИ."
+            } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); trouble = "Про снимок ответить не получилось."
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); trouble = "Камера очков не отвечает, снимка нет." } finally { if (speaking && trouble.isNotEmpty()) words.trySend(" Ответ оборвался."); words.close() }
             Log.i(TAG, "answer about the picture after ${SystemClock.elapsedRealtime() - began} ms")
-            if (said.isNotBlank() && talk == startedAt) aloud(said.toString())
+            if (!speaking && trouble.isNotEmpty() && talk == startedAt) aloud(trouble)
         }.invokeOnCompletion { quiet.cancel() }
     }
 
     /** Something that was got ready aside: after whoever is speaking now, and then the microphone stays closed. */
-    private suspend fun aloud(text: String) {
+    private suspend fun aloud(text: String) = aloud(Channel<String>(1).apply { trySend(text); close() })
+
+    private suspend fun aloud(words: Channel<String>) {
         // No room for it all this time: it stays to be read, and whoever is speaking is not cut short.
-        if (withTimeoutOrNull(ALOUD_MS) { state.first { !busy() && it.live.isEmpty() } } == null) { line(false, text); return }
+        if (withTimeoutOrNull(ALOUD_MS) { state.first { !busy() && it.live.isEmpty() } } == null) { line(false, words.toList().joinToString("")); return }
         run {
             // In the middle of a talk the next question may follow.
             fulfilled = !dialog
-            line(false, text)
+            line(false, "")
             state.update { it.copy(stage = Stage.SPEAKING) }
             val splitter = SentenceSplitter()
-            (splitter.feed(text) + splitter.finish()).forEach { speaker.say(SpeechText.prepare(it)) }
+            val shown = StringBuilder()
+            for (delta in words) {
+                shown.append(delta)
+                state.update { it.copy(lines = it.lines.dropLast(1) + Line(false, shown.toString())) }
+                splitter.feed(delta).forEach { speaker.say(SpeechText.prepare(it)) }
+            }
+            splitter.finish().forEach { speaker.say(SpeechText.prepare(it)) }
         }
     }
 
@@ -1121,7 +1230,7 @@ class Assistant(
         val shown = photo ?: picture ?: if (state.value.cameraOn) camera.capture() else if (LocalCommand.last(question)) last() else null
         if (photo == null) picture = null
         if (shown != null) keep(shown, false, question)
-        turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(if (note.isEmpty()) question else "$question\n\n[$note]", shown.whole()) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
+        turn += if (shown != null && whole) withContext(Dispatchers.Default) { LlmClient.image(if (note.isEmpty()) question else "$question\n\n[$note]", (if (LocalCommand.letters(question)) shown.whole() else shown.light()).also { Log.i(TAG, "picture sent: ${it.size / 1024} KB") }) } else if (shown != null) image(question, shown) else LlmClient.message("user", question)
         // Sent along with the question, but not kept in the talk: tomorrow it is out of date.
         val facts = if (shown != null) "" else tools.facts(question)
         if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
@@ -1133,6 +1242,16 @@ class Assistant(
             val calls = reply.toolCalls()
             if (calls.isEmpty()) break
             // The AI wants to see: the whole picture in full size comes aside, and the question goes with it.
+            // The AI understood a phrase that the phone did not: the phone does it, asks whether that was right, and learns the phrase.
+            val simple = calls.singleOrNull()?.takeIf { it.name == "phone_command" && shown == null }?.arguments?.optString("name")
+            val meant = simple?.let { Learned.command(it) }?.takeIf { !Learned.refused(Lessons.items.value.orEmpty(), question, simple) }
+            if (meant != null) {
+                Log.i(TAG, "the AI took it for $simple")
+                val lesson = Doubt(question, simple, meant).takeIf { !ordered && meant.local !is LocalCommand.Media }
+                val local = meant.local
+                if (local == null) { fulfilled = true; scope.launch { doubt = lesson; perform(question, meant) }; return }
+                if (possible(local) && inTime { fulfil(local, question) }) { doubt = lesson; fulfilled = true; return }
+            }
             if (photo == null && !state.value.cameraOn && calls.all { it.name == "take_photo" }) {
                 if (reply.content.isBlank()) say("Снимаю. Посмотрю и отвечу.")
                 // What it only looks at does not belong into the gallery.
@@ -1144,7 +1263,8 @@ class Assistant(
             var snap: Photo? = null
             for (call in calls) {
                 val result = try {
-                    if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
+                    if (call.name == "phone_command") "Не выполнено: пользователь имел в виду не это, или телефон этого не может. Ответь сам."
+                    else if (call.name != "take_photo") tools.run(call.name, call.arguments) else {
                         val save = call.arguments.optBoolean("save")
                         snap = snap ?: lens(byPhone(question, call.arguments.optString("camera"))).let { shoot(it, true, LOOK_MS, quick = true) }
                         if (save) { withContext(Dispatchers.IO) { snap!!.save(context) }; "Снимок сделан и сохранён в галерею телефона" }
@@ -1267,6 +1387,7 @@ class Assistant(
     private fun prompt(): String {
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.forLanguageTag("ru")))
         val about = settings.about.trim().let { if (it.isEmpty()) "" else "\nО пользователе и его пожеланиях: $it" }
+        val kept = Notes.items.value.orEmpty().filter { it.kept && it.until > System.currentTimeMillis() }.take(30).joinToString("") { "\n- ${it.text}" }.let { if (it.isEmpty()) "" else "\nПользователь просил тебя помнить:$it" }
         return """Ты голосовой помощник на телефоне пользователя и управляешь этим телефоном. Очки для тебя только микрофон, динамик и камера. Пользователь говорит с тобой вслух и слышит твой ответ, на экран обычно не смотрит.
 Отвечай по-русски, коротко и по-человечески: обычно одно-три предложения, подробнее только если просят.
 Не заканчивай ответ вопросом или предложением помочь ещё: вопрос оставляет микрофон открытым. Спрашивай, только если без уточнения просьбу не выполнить.
@@ -1280,7 +1401,7 @@ class Assistant(
 Просят напомнить, засечь время, записать или запомнить: вызывай инструмент, а не обещай на словах.
 Календарь, уведомления, SMS, звонки и место узнавай через инструменты, если они есть. Нет нужного: скажи, что доступ включают в настройках «Раи», раздел «Доступ к телефону». Отправлять сообщения не умеешь.
 ${if (tools.phone.on) "Просят позвонить: сразу найди номер и вызови call, ничего не говоря перед этим. Спрашивай согласие, только если этого попросит call.\n" else ""}Если на снимке чего-то не разобрать, так и скажи, не выдумывай.
-Сейчас $now.$about"""
+Сейчас $now.$about$kept"""
     }
 
     companion object {

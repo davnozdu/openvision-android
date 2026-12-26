@@ -25,6 +25,14 @@ screen() {
     done
 }
 
+# By so many percent of the slider.
+brightness() {
+    now=$(cmd display get-brightness --unit percentage | grep -oE '[0-9]+' | head -1)
+    [ -n "$now" ] || return
+    now=$((now + $1)); [ $now -gt 100 ] && now=100; [ $now -lt 1 ] && now=1
+    cmd display set-brightness $now --unit percentage
+}
+
 grant() { for p in "$@"; do pm grant $APP android.permission.$p; done; }
 
 # Android lets the microphone be opened from a pocket only by a service that the system started, not by one the app did.
@@ -39,6 +47,12 @@ call() {
                 access-calendar) grant READ_CALENDAR WRITE_CALENDAR ;;
                 access-place) grant ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION ACCESS_BACKGROUND_LOCATION ;;
                 access-notifications) cmd notification allow_listener $APP/$APP.tools.NotificationReader ;;
+                # Said aloud: «выключи вай-фай», «сделай экран темнее».
+                wifi-on) svc wifi enable ;;
+                wifi-off) svc wifi disable ;;
+                bright-*) n=$(cat $file); n=${n#bright-}; case "$n" in ''|*[!0-9]*) ;; *) cmd display set-brightness "$n" --unit percentage ;; esac ;;
+                brighter) brightness 20 ;;
+                darker) brightness -20 ;;
                 stay) am start-foreground-service --user 0 -n $APP/.AssistantService ;;
             esac >/dev/null 2>&1
         done

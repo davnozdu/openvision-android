@@ -28,7 +28,7 @@ class Actions(
 
 data class GlassesStatus(val ready: Boolean, val text: String)
 
-private enum class Tab(val title: String, val icon: ImageVector) { VOICE("Голос", Icons.Voice), NOTES("Заметки", Icons.Note), HISTORY("История", Icons.History), SETTINGS("Настройки", Icons.Settings) }
+private enum class Tab(val title: String, val icon: ImageVector) { VOICE("Голос", Icons.Voice), NOTES("Заметки", Icons.Note), MEMORY("Память", Icons.Memory), HISTORY("История", Icons.History), SETTINGS("Настройки", Icons.Settings) }
 
 @Composable
 fun App(state: AssistantState, glasses: GlassesStatus, actions: Actions) {
@@ -45,6 +45,7 @@ fun App(state: AssistantState, glasses: GlassesStatus, actions: Actions) {
             when (tab) {
                 Tab.VOICE -> VoiceScreen(state, glasses, actions) { tab = Tab.SETTINGS; page = it }
                 Tab.NOTES -> NotesScreen(state, actions.meeting, actions.dictate)
+                Tab.MEMORY -> MemoryScreen()
                 Tab.HISTORY -> HistoryScreen()
                 Tab.SETTINGS -> SettingsScreen(page, { page = it }, glasses, actions)
             }

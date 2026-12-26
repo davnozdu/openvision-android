@@ -294,7 +294,7 @@ class TextTest {
         assertEquals(LocalCommand.FindNotes("домофон"), LocalCommand.of("Что я записывал про домофон?"))
         assertEquals(LocalCommand.FindNotes("вайфай"), LocalCommand.of("Поищи в заметках вайфай"))
         assertEquals(LocalCommand.FindNotes(""), LocalCommand.of("Прочитай последнюю заметку"))
-        for (t in listOf("Поставь яркость на семьдесят", "Найди заметку", "Напоминания")) assertNull(t, LocalCommand.of(t))
+        for (t in listOf("Найди заметку", "Напоминания")) assertNull(t, LocalCommand.of(t))
         assertEquals(LocalCommand.Cancel(timer), ModelAnswer.read("<start_function_call>call:cancel_timer{", "Отмени таймер").local)
         assertNull(ModelAnswer.read("<start_function_call>call:cancel_timer{", "Останови это").local)
         assertNull(ModelAnswer.read("<start_function_call>call:device_control{\"action\":\"take_photo\"}<end_function_call>", "Сделай что-нибудь").local)

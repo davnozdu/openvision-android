@@ -92,6 +92,7 @@
         <receiver android:name=".tools.ReminderReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
         </receiver>
+        <receiver android:name=".tools.SleepReceiver" android:exported="false" />
         <receiver android:name=".GlassesReceiver" android:exported="true" android:permission="android.permission.BLUETOOTH_PRIVILEGED">
             <intent-filter><action android:name="android.bluetooth.device.action.ACL_CONNECTED" /></intent-filter>
         </receiver>

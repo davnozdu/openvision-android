@@ -118,6 +118,12 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
     /** The click of a shutter: a phone in the hand takes its picture without a sound of its own. */
     fun shutter() = enqueue(Phrase(generation.get(), null, SHUTTER))
 
+    /** What the microphone heard, at its own rate. */
+    fun heard(pcm: ShortArray) {
+        val times = NativeTts.RATE / NativeAsr.RATE
+        enqueue(Phrase(generation.get(), null, ShortArray(maxOf(0, pcm.size - 1) * times) { i -> val a = pcm[i / times]; (a + (pcm[i / times + 1] - a) * (i % times) / times).toShort() }))
+    }
+
     private fun enqueue(phrase: Phrase) { waiting.update { it + 1 }; texts.trySend(phrase) }
 
     fun stop() { generation.incrementAndGet() }

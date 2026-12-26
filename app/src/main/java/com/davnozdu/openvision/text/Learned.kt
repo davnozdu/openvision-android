@@ -17,6 +17,9 @@ object Learned {
         listOf("PHOTO", "TIME", "DATE", "BATTERY", "PLACE", "MISSED", "SMS", "TODAY", "TOMORROW").associateWith { Understood(local = LocalCommand.alike(it)) } +
         mapOf("PHOTO_PHONE" to LocalCommand.Photo(true), "PHOTO_GLASSES" to LocalCommand.Photo(false), "AFTER_TOMORROW" to LocalCommand.Calendar(2),
             "TORCH_ON" to LocalCommand.Torch(true), "TORCH_OFF" to LocalCommand.Torch(false), "PLAY" to LocalCommand.Media("play"), "PAUSE" to LocalCommand.Media("pause"),
+            "CALM_ON" to LocalCommand.Calm(true), "CALM_OFF" to LocalCommand.Calm(false), "WIFI_ON" to LocalCommand.Wifi(true), "WIFI_OFF" to LocalCommand.Wifi(false),
+            "BRIGHTER" to LocalCommand.Brighter(true), "DARKER" to LocalCommand.Brighter(false), "PLAYING" to LocalCommand.Playing,
+            "BACK" to LocalCommand.Seek(-30), "FORWARD" to LocalCommand.Seek(30),
             "NEXT" to LocalCommand.Media("next"), "PREV" to LocalCommand.Media("prev")).mapValues { Understood(local = it.value) }
     private val names = fixed.entries.associate { it.value to it.key }
 
@@ -44,6 +47,10 @@ object Learned {
     private fun words(text: String) = Slots.figures(Slots.bare(text)).split(' ').filter { it.isNotEmpty() && it !in small }
 
     fun find(all: List<Lesson>, phrase: String): Understood? = all.firstOrNull { it.known && alike(it.phrase, phrase) }?.let { command(it.command) }
+
+    /** Confirmed already, but not often enough: it is done at once, and asked about once more. */
+    fun guess(all: List<Lesson>, phrase: String): Pair<String, Understood>? =
+        all.firstOrNull { !it.refused && !it.known && it.agreed > 0 && alike(it.phrase, phrase) }?.let { l -> command(l.command)?.let { l.command to it } }
 
     fun refused(all: List<Lesson>, phrase: String, command: String) = all.any { it.refused && it.command == command && alike(it.phrase, phrase) }
 

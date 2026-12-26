@@ -5,6 +5,7 @@ import com.davnozdu.openvision.Note
 import com.davnozdu.openvision.Notes
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.text.Facts
+import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Slots
 import kotlinx.coroutines.async
@@ -27,6 +28,7 @@ class Tools(private val context: Context, private val settings: Settings) {
     fun list(camera: Boolean = true): JSONArray {
         val all = JSONArray()
         JSONArray(LIST.toString()).let { for (i in 0 until it.length()) if (camera || it.getJSONObject(i).getJSONObject("function").getString("name") != "take_photo") all.put(it.get(i)) }
+        if (camera) all.put(JSONObject(COMMAND))
         if (phone.on) JSONArray(Phone.LIST).let { for (i in 0 until it.length()) all.put(it.get(i)) }
         device.list().forEach(all::put)
         return all
@@ -40,7 +42,12 @@ class Tools(private val context: Context, private val settings: Settings) {
         "add_note" -> {
             val text = args.optString("text").trim()
             if (text.isEmpty()) "Пустая заметка не сохранена"
-            else { Notes.save(context, Note(System.currentTimeMillis(), args.optString("title").trim().ifEmpty { text.take(60) }, text)); "Записано" }
+            else {
+                val now = System.currentTimeMillis()
+                val days = args.optDouble("keep_days", -1.0)
+                Notes.save(context, Note(now, args.optString("title").trim().ifEmpty { text.take(60) }, text, until = if (days < 0) 0 else if (days == 0.0) Note.FOREVER else now + (days * 86_400_000).toLong()))
+                "Записано"
+            }
         }
         "open_app" -> args.optString("name").let { Actions.open(context, Slots.app(it) ?: it) } ?: "Такого приложения на телефоне нет"
         "find_notes" -> find(args.optString("query"))
@@ -83,7 +90,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 
     /** null when no note has all the words: the AI looks more freely. */
     suspend fun noteAloud(about: String): String? {
-        val all = Notes.load(context).sortedByDescending { it.at }
+        val all = Notes.fresh(context).sortedByDescending { it.at }
         if (all.isEmpty()) return "Заметок пока нет."
         val words = stems(about)
         if (about.isNotEmpty() && words.isEmpty()) return null
@@ -111,7 +118,7 @@ class Tools(private val context: Context, private val settings: Settings) {
     private suspend fun find(query: String): String {
         val words = Regex("[\\p{L}\\p{N}]{3,}").findAll(query.lowercase()).map { it.value.take(5) }.toList()
         // Best matches first, then the newest: «что решили на встрече» rarely repeats the words of the note.
-        return Notes.load(context).sortedByDescending { n -> val t = (n.title + " " + n.text + " " + n.transcript).lowercase(); words.count { it in t } }
+        return Notes.fresh(context).sortedByDescending { n -> val t = (n.title + " " + n.text + " " + n.transcript).lowercase(); words.count { it in t } }
             .take(5).joinToString("\n\n") { "${time(it.at)}. ${it.title}\n${it.text.ifEmpty { it.transcript }.take(1500)}" }.ifEmpty { "Заметок нет" }
     }
 
@@ -119,6 +126,12 @@ class Tools(private val context: Context, private val settings: Settings) {
 
     companion object {
         private const val FACTS_MS = 1500L
+        /** What the phone does alone, for a phrase that it did not understand itself: then it learns this phrase. */
+        private val COMMAND = JSONObject().put("type", "function").put("function", JSONObject().put("name", "phone_command")
+            .put("description", "Выполнить простую команду телефона. Вызывай один и сразу, если вся просьба означает ровно одну из этих команд и больше ничего: " +
+                Learned.choice.filter { !it.first.startsWith("PHOTO") }.joinToString("; ") { "${it.first} ${it.second}" })
+            .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("name", JSONObject().put("type", "string")
+                .put("enum", JSONArray(Learned.choice.map { it.first }.filter { !it.startsWith("PHOTO") })))).put("required", JSONArray(listOf("name"))))).toString()
         val LIST = JSONArray("""[
 {"type":"function","function":{"name":"take_photo","description":"Сделать снимок и увидеть то, на что смотрит пользователь. Снимают очки, а если они не подключены, телефон.","parameters":{"type":"object","properties":{"camera":{"type":"string","enum":["phone"],"description":"Только если пользователь сам попросил снять телефоном"},"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"}},"required":[]}}},
 {"type":"function","function":{"name":"open_app","description":"Открыть приложение на экране телефона. Только если пользователь просит открыть или запустить его.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Название, как оно подписано на телефоне: Telegram, WhatsApp, Discord"}},"required":["name"]}}},
@@ -126,7 +139,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 {"type":"function","function":{"name":"set_reminder","description":"Поставить таймер или напоминание. Укажи in_minutes для «через…» или at для точного времени.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"О чём напомнить, фразой для произнесения вслух"},"in_minutes":{"type":"number"},"at":{"type":"string","description":"Местное время, 2026-01-31T18:00:00"}},"required":["text"]}}},
 {"type":"function","function":{"name":"list_reminders","description":"Перечислить поставленные таймеры и напоминания.","parameters":{"type":"object","properties":{}}}},
 {"type":"function","function":{"name":"cancel_reminder","description":"Отменить напоминание по номеру из list_reminders.","parameters":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}}},
-{"type":"function","function":{"name":"add_note","description":"Записать заметку, когда просят записать или запомнить.","parameters":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"}},"required":["text"]}}},
+{"type":"function","function":{"name":"add_note","description":"Записать заметку, когда просят записать или запомнить.","parameters":{"type":"object","properties":{"title":{"type":"string"},"text":{"type":"string"},"keep_days":{"type":"number","description":"Только для просьбы «запомни»: сколько дней помнить, 0 навсегда. Где стоит машина: 1"}},"required":["text"]}}},
 {"type":"function","function":{"name":"find_notes","description":"Найти заметки и конспекты встреч пользователя.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}}
 ]""")
     }

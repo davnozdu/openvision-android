@@ -12,6 +12,8 @@ enum class Keyword(val title: String, val usual: String) {
     PHONE("Снять или посмотреть камерой телефона", "камера телефона, используй телефон, используй камеру телефона, через телефон"),
     /** Written down word for word. */
     NOTE("Записать заметку", "заметка, запиши заметку"),
+    /** Kept in mind for a while, with its sound, see [Kept]. */
+    KEEP("Запомнить: звук и текст", "запомни, запиши в память, сохрани в память, добавь в память, запиши на память, голосовая заметка"),
     /** For the smart home, when one is connected. */
     HOME("Управлять умным домом", "дом, умный дом"),
     /** The sound itself is written, for as long as needed: the word begins it at once. */
@@ -32,6 +34,8 @@ enum class Keyword(val title: String, val usual: String) {
     data class Found(val word: Keyword, val rest: String)
 
     companion object {
+        /** «Запиши в память» was said alone: now something longer is dictated, with pauses. */
+        @Volatile var dictating = false
         private const val GAP = "[\\s,.!?:;…—-]"
 
         private fun begins(phrase: String): Regex {

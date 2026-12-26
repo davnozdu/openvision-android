@@ -49,8 +49,8 @@ fun NotesScreen(state: AssistantState, onMeeting: () -> Unit, onSound: () -> Uni
     val scope = rememberCoroutineScope()
     val all by Notes.items.collectAsStateWithLifecycle()
     var opened by rememberSaveable { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) { Notes.load(context) }
-    val list = all ?: return
+    LaunchedEffect(Unit) { Notes.fresh(context) }
+    val list = (all ?: return).filter { !it.kept }
     val current = list.firstOrNull { it.at == opened }
     BackHandler(current != null) { opened = null }
     if (current != null) Opened(current, { opened = null }) { scope.launch { Notes.delete(context, current.at) }; opened = null }

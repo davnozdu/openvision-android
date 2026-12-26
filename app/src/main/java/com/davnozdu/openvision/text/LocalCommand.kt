@@ -33,6 +33,21 @@ sealed interface LocalCommand {
     data class Cancel(val kind: Kind, val all: Boolean = false, val about: String = "", val time: java.time.LocalTime? = null) : LocalCommand
     data object ListReminders : LocalCommand
     data class FindNotes(val about: String) : LocalCommand
+    /** Do not disturb. */
+    data class Calm(val on: Boolean) : LocalCommand
+    data class Wifi(val on: Boolean) : LocalCommand
+    data class Bright(val percent: Int) : LocalCommand
+    data class Brighter(val more: Boolean) : LocalCommand
+    /** Back when below zero. */
+    data class Seek(val seconds: Int) : LocalCommand
+    data object Playing : LocalCommand
+    /** The player falls silent after so many minutes; 0 takes that back. */
+    data class Sleep(val minutes: Int) : LocalCommand
+    /** [term]: null when it was not said. */
+    data class Keep(val text: String, val term: Term?) : LocalCommand
+    data class Forget(val about: String) : LocalCommand
+    /** Everything kept, or what has [about] in it; [sound]: as it was said. */
+    data class Recall(val about: String, val sound: Boolean = false) : LocalCommand
 
     companion object {
         val WEEK = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
@@ -69,11 +84,14 @@ sealed interface LocalCommand {
             val key = Keyword.of(said)
             if (key?.word == Keyword.QUESTION || key?.word == Keyword.NOTE) return 700
             if (key?.word == Keyword.HOME || (key?.word == Keyword.PHONE || key?.word == Keyword.LOOK) && key.rest.isNotEmpty()) return 300
+            // A number is dictated with pauses.
+            if (Keyword.dictating) return if (VoiceCommand.of(said) != null) 0 else 2500
+            if (key?.word == Keyword.KEEP) return if (key.rest.isEmpty()) 700 else 1500
             val text = key?.rest ?: said
             if (VoiceCommand.of(text) != null) return 0
             return when (of(text)) {
-                Time, Date, Battery, Place, MissedCalls, NewMessages, is Torch, is Media -> 0
-                is Photo, is Calendar -> 300
+                Time, Date, Battery, Place, MissedCalls, NewMessages, is Torch, is Media, is Calm, is Wifi, is Brighter, Playing -> 0
+                is Photo, is Calendar, is Seek, is Bright, is Sleep -> 300
                 else -> 700
             }
         }
@@ -95,6 +113,10 @@ sealed interface LocalCommand {
 
         /** «Прочитай, что здесь написано»: small print needs the best picture, not the quickest. */
         private val print = Regex("^(?:прочитай|прочти|переведи) (?:(?:мне|это|этот|эту|эти) )*(?:что (?:здесь|тут|там) написано|вывеск|надпис|меню(?: |$)|ценник|этикетк|табличк|документ|страниц|инструкци|объявлени)|^что (?:здесь|тут|там) написано")
+        private val letters = Regex("(?:^| )(?:про|пере)?(?:чита|чти|чест|чита|веди|вод)|написан|надпис|текст|меню|цен[аыу]?(?: |$)|ценник|стоит|состав|этикет|вывеск|табличк|документ|инструкци|номер|цифр|чек|счет|расписани|срок|посоветуй|порекомендуй|выбери|подробн|разбери|разгляд|мелк")
+
+        /** Whether the answer may hang on small letters: then the picture is sent whole, otherwise a lighter one, which is quicker. */
+        fun letters(phrase: String) = letters.containsMatchIn(ModelAnswer.plain(phrase))
         private val kept = Regex("сообщени|смс|sms|заметк|напоминани|уведомлени|календар|письм")
 
         private val more = Regex(" (?:и|а|потом|затем)(?: (?:и|а|потом|затем|еще|сразу|мне|после этого))* (?:посоветуй|порекомендуй|разбери|подбери|выбери|помоги|скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|посмотри|найди|проверь|" +
@@ -102,7 +124,7 @@ sealed interface LocalCommand {
 
         /** «Сделай фото и отправь маме»: one command is not all of it, and the rest must not be lost. What is dictated may hold anything. */
         fun whole(phrase: String, understood: Understood): Understood = when (understood.local) {
-            is TakeNote, is Remind, is RemindAt, is Event, is Call -> understood
+            is TakeNote, is Remind, is RemindAt, is Event, is Call, is Keep -> understood
             else -> if (understood.known && more.containsMatchIn(ModelAnswer.plain(phrase).split(' ').dropWhile { it in filler || it == "и" || it == "потом" }.joinToString(" "))) Understood() else understood
         }
 
@@ -119,6 +141,8 @@ sealed interface LocalCommand {
             val (rest, phone) = lens(asked)
             if (photo.matches(plainly(rest.split(' ').filter { it !in filler }.joinToString(" ")))) return Photo(phone, fine)
             val text = re("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
+            Handy.of(text)?.let { return it }
+            (Kept.of(utterance) ?: Kept.forget(utterance) ?: Kept.recall(utterance))?.let { return it }
             return when {
                 re("^(сколько времени|который час|какое время|время)$").matches(text) -> Time
                 re("^(какое|какая) (сегодня )?(число|дата|день)( сегодня)?$|^какой (сегодня )?день( недели)?( сегодня)?$").matches(text) -> Date
@@ -179,6 +203,7 @@ sealed interface LocalCommand {
 
 /** Short answers that need no model. */
 object Aloud {
+    fun day(d: java.time.LocalDate) = "${d.dayOfMonth} ${months[d.monthValue - 1]}"
     private val days = listOf("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
     private val months = listOf("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
     private val dates = listOf("первое", "второе", "третье", "четвёртое", "пятое", "шестое", "седьмое", "восьмое", "девятое", "десятое", "одиннадцатое", "двенадцатое",

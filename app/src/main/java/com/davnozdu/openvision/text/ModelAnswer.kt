@@ -43,6 +43,16 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
             is LocalCommand.Volume -> "громкость ${local.percent} %"
             is LocalCommand.TakeNote -> "записать заметку: ${local.text}"
             is LocalCommand.Alarm -> "будильник на ${local.time}" + if (local.days.isEmpty()) "" else ", по дням: " + local.days.joinToString()
+            is LocalCommand.Calm -> if (local.on) "включить «Не беспокоить»" else "выключить «Не беспокоить»"
+            is LocalCommand.Wifi -> if (local.on) "включить Wi-Fi" else "выключить Wi-Fi"
+            is LocalCommand.Bright -> "яркость ${local.percent}%"
+            is LocalCommand.Brighter -> if (local.more) "сделать экран ярче" else "сделать экран темнее"
+            is LocalCommand.Seek -> (if (local.seconds < 0) "перемотать назад" else "перемотать вперёд") + " на ${kotlin.math.abs(local.seconds)} с"
+            LocalCommand.Playing -> "сказать, что играет"
+            is LocalCommand.Sleep -> if (local.minutes == 0) "отменить таймер сна" else "остановить плеер через ${local.minutes} мин"
+            is LocalCommand.Keep -> "запомнить: ${local.text}"
+            is LocalCommand.Forget -> "забыть: ${local.about}"
+            is LocalCommand.Recall -> "сказать, что она помнит"
             is LocalCommand.Event -> "в календарь " + listOf("сегодня", "завтра", "послезавтра")[local.day] + " в ${local.time} на ${local.minutes} мин: ${local.title}"
             is LocalCommand.Cancel -> "отменить " + (if (local.all) "все: " else "") + local.kind.aloud + (local.time?.let { " на $it" } ?: if (local.about.isEmpty()) "" else ": ${local.about}")
             LocalCommand.ListReminders -> "прочитать напоминания"

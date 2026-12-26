@@ -37,13 +37,32 @@ object History : JsonStore<Conversation>("history.json",
 }
 
 /** A note, or a meeting: then [text] is the summary and [transcript] is what was said. */
-data class Note(val at: Long, val title: String, val text: String, val transcript: String = "")
+data class Note(val at: Long, val title: String, val text: String, val transcript: String = "",
+    /** Of what she was told to keep in mind: when it is forgotten. 0 for an ordinary note. */ val until: Long = 0) {
+    val kept get() = until != 0L
+    companion object { const val FOREVER = Long.MAX_VALUE }
+}
 
 object Notes : JsonStore<Note>("notes.json",
-    { JSONObject().put("at", it.at).put("title", it.title).put("text", it.text).put("transcript", it.transcript) },
-    { Note(it.getLong("at"), it.getString("title"), it.getString("text"), it.getString("transcript")) }) {
+    { JSONObject().put("at", it.at).put("title", it.title).put("text", it.text).put("transcript", it.transcript).apply { if (it.kept) put("until", it.until) } },
+    { Note(it.getLong("at"), it.getString("title"), it.getString("text"), it.getString("transcript"), it.optLong("until")) }) {
 
-    suspend fun save(context: Context, note: Note) = edit(context) { all -> (all.filter { it.at != note.at } + note).sortedByDescending { it.at } }
+    suspend fun save(context: Context, note: Note) = change(context) { all -> (all.filter { it.at != note.at } + note).sortedByDescending { it.at } }
 
-    suspend fun delete(context: Context, at: Long) = edit(context) { all -> all.filter { it.at != at } }
+    suspend fun delete(context: Context, at: Long) = change(context) { all -> all.filter { it.at != at } }
+
+    /** All but what is out of date: that goes now, when somebody looks, and needs no alarm. */
+    suspend fun fresh(context: Context) = change(context) { it }
+
+    /** How it was said: mono, 16 kHz. */
+    fun sound(context: Context, at: Long) = File(File(context.filesDir, "kept").apply { mkdirs() }, "$at.pcm")
+
+    private suspend fun change(context: Context, change: (List<Note>) -> List<Note>): List<Note> {
+        var before = emptyList<Note>()
+        val now = System.currentTimeMillis()
+        val after = edit(context) { all -> before = all; change(all).filter { !it.kept || it.until > now } }
+        val gone = before.filter { it.kept }.map { it.at } - after.map { it.at }.toSet()
+        if (gone.isNotEmpty()) withContext(Dispatchers.IO) { gone.forEach { sound(context, it).delete() } }
+        return after
+    }
 }
