@@ -35,6 +35,7 @@ import com.davnozdu.openvision.text.Misheard
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Sums
 import com.davnozdu.openvision.tools.GoogleSearch
+import com.davnozdu.openvision.ui.TalkPanel
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.Wording
@@ -85,6 +86,8 @@ data class AssistantState(
     val dictating: Long = 0,
     /** A picture is with the AI, and its answer is still to be spoken. */
     val looking: Boolean = false,
+    /** The answer is given, and for some seconds the next question may be asked without calling her again. */
+    val more: Boolean = false,
 )
 
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
@@ -210,7 +213,7 @@ class Assistant(
             BargeIn.echo(text, state.value.lines.takeLastWhile { !it.fromUser }.map { it.text }, SystemClock.elapsedRealtime() - quietAt)) {
             Log.i(TAG, "her own words")
             state.update { it.copy(live = "") }
-            keepListening()
+            if (asking) keepListening() else keepListening(MORE_SECONDS, true)
             return
         }
         if (!busy() && agreed(called ?: text)) return
@@ -810,7 +813,7 @@ class Assistant(
         if (understood.local !is LocalCommand.Keep) line(true, text)
         val local = understood.local?.takeIf { possible(it) }
         run {
-            if (local != null && inTime { fulfil(local, text) }) { fulfilled = keeping == null; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
+            if (local != null && inTime { fulfil(local, text) }) { fulfilled = keeping == null && local !is LocalCommand.Sum; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             if (later(text)) {
                 val byPhone = !LocalCommand.last(text) && lens(LocalCommand.lens(text).second) === phoneCamera
@@ -1242,11 +1245,14 @@ class Assistant(
             val asks = state.value.lines.lastOrNull()?.let { !it.fromUser && it.text.removeSuffix(cited).trimEnd().endsWith("?") } == true
             val over = !dialog && (fulfilled || !asks && (ordered || !awaited && !settings.talkOn))
             awaited = false
+            // Whoever looks at the screen sees that she still listens, and may simply go on. With the phone in the pocket she closes at once.
+            val more = over && !fulfilled && !ordered && settings.goOn && !state.value.translating && state.value.error.isEmpty() && TalkPanel.seen &&
+                context.getSystemService(android.os.PowerManager::class.java).isInteractive
             asking = put
-            Log.i(TAG, if (asking || !over) "listening on" else "the talk is over")
+            Log.i(TAG, if (more) "one may go on" else if (asking || !over) "listening on" else "the talk is over")
             fulfilled = false
             ordered = false
-            if (asking) keepListening() else if (over) listenOrWait() else keepListening()
+            if (asking) keepListening() else if (more) keepListening(MORE_SECONDS, true) else if (over) listenOrWait() else keepListening()
         }
     }
 
@@ -1399,9 +1405,9 @@ class Assistant(
         if (!opening && !state.value.cameraOn && recorder == null) camera.close()
     }
 
-    private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else if (dialog) DIALOG_SECONDS else settings.followUpSeconds) {
+    private fun keepListening(seconds: Int = if (asking) VERDICT_SECONDS else if (dialog) DIALOG_SECONDS else settings.followUpSeconds, more: Boolean = false) {
         microphone(true)
-        state.update { it.copy(stage = Stage.LISTENING) }
+        state.update { it.copy(stage = Stage.LISTENING, more = more) }
         window?.cancel()
         window = scope.launch {
             delay(seconds * 1000L)
@@ -1419,7 +1425,7 @@ class Assistant(
         val now = state.value
         val open = settings.alwaysListen || now.translating || now.meeting || dictaphone != null || recorder?.needsHeadset == true
         val waits = !now.translating && !now.meeting && dictaphone == null && (settings.wakeRequired || !settings.alwaysListen)
-        state.update { it.copy(stage = if (waits) Stage.WAITING else Stage.LISTENING, live = "") }
+        state.update { it.copy(stage = if (waits) Stage.WAITING else Stage.LISTENING, live = "", more = false) }
         // An open microphone keeps the call channel of the glasses busy, which costs both batteries.
         if (!open) microphone(false)
     }
@@ -1511,6 +1517,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         /** For «да» or «нет»; without either the talk is over. */
         private const val VERDICT_SECONDS = 2
         /** So long a dialog waits for the next words. */
+        private const val MORE_SECONDS = 5
         private const val DIALOG_SECONDS = 30
         /** «Ждать обращения голосом» as it was just switched in the settings. */
         val always = MutableStateFlow<Boolean?>(null)

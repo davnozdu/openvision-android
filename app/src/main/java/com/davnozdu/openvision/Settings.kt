@@ -138,6 +138,8 @@ class Settings(context: Context) {
     var alwaysListen by flag("always_listen", false)
     /** Any words of the owner end an answer, not only «стоп» and the name. */
     var bargeIn by flag("barge_in", true)
+    /** After an answer the next question needs no call, as long as the talk is on the screen. */
+    var goOn by flag("go_on", true)
     /** The talk is seen in a small window over the other apps. */
     var panel by flag("panel", true)
     var glassesMic by flag("glasses_mic", true)

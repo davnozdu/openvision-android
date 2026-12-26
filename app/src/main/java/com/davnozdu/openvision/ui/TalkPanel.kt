@@ -20,6 +20,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.davnozdu.openvision.Assistant
+import com.davnozdu.openvision.AssistantService
 import com.davnozdu.openvision.AssistantState
 import com.davnozdu.openvision.MainActivity
 import com.davnozdu.openvision.Settings
@@ -40,6 +41,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
     private var closed = false
     private var shown = false
     private var answered = false
+    private var more = false
     private var leaving: Job? = null
 
     private lateinit var status: TextView
@@ -56,13 +58,16 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         if (now && !talking) { words.begin(s.lines); closed = false; leaving?.cancel(); leaving = null }
         val ended = talking && !now
         talking = now
-        if (own || closed) { hide(); return }
+        val waited = more
+        more = now && s.more
+        if (own || closed) { hide(); seen = own; return }
         if (now) { if (!shown && !show()) return } else if (!shown) return
         val said = words.next(s.lines, s.live, s.stage == Stage.LISTENING, s.translating)
         set(status, when {
             s.error.isNotEmpty() -> s.error
             !now -> "Рая"
             s.translating && s.stage == Stage.LISTENING -> "Перевожу"
+            s.stage == Stage.LISTENING && s.more -> "Можно спросить ещё…"
             s.stage == Stage.LISTENING -> if (s.microphone.isEmpty()) "Открываю микрофон…" else "Слушаю"
             s.looking && s.stage == Stage.WAITING -> "Смотрю на снимок…"
             else -> s.stage.title
@@ -72,7 +77,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         scroll.visibility = answer.visibility
         answered = said.answer.isNotEmpty()
         // The answer has been heard to its end by now: the window has nothing more to say. Only a trouble is left to be read.
-        if (ended) { if (said.question.isEmpty() && !answered && s.error.isEmpty()) hide() else leaving = scope.launch { delay(if (s.error.isEmpty()) AFTER_MS else TROUBLE_MS); hide() } }
+        if (ended) { if (s.error.isEmpty() && (waited || said.question.isEmpty() && !answered)) hide() else leaving = scope.launch { delay(if (s.error.isEmpty()) AFTER_MS else TROUBLE_MS); hide() } }
     }
 
     /** true: it is another text now. */
@@ -91,14 +96,22 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
             // The keyboard and every touch beside it stay with the app underneath.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(16); title = "Рая" }
-        return try { windows.addView(view, place); shown = true; true } catch (e: RuntimeException) { Log.w("TalkPanel", "not shown", e); closed = true; false }
+        return try { windows.addView(view, place); shown = true; seen = true; true } catch (e: RuntimeException) { Log.w("TalkPanel", "not shown", e); closed = true; false }
     }
 
     private fun hide() {
         leaving?.cancel(); leaving = null
+        seen = false
         if (!shown) return
         shown = false
         try { windows.removeViewImmediate(view) } catch (e: RuntimeException) { Log.w("TalkPanel", "gone already", e) }
+    }
+
+    /** Not wanted any more. She waits only for a next question: then she need not listen either. */
+    private fun away() {
+        val waits = more
+        closed = true; hide()
+        if (waits) AssistantService.tap(context)
     }
 
     fun close() { watch.cancel(); hide() }
@@ -113,14 +126,14 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         scroll = object : ScrollView(context) {
             override fun onMeasure(width: Int, height: Int) = super.onMeasure(width, View.MeasureSpec.makeMeasureSpec(dp(132), View.MeasureSpec.AT_MOST))
         }.apply { visibility = View.GONE; addView(answer, MATCH_PARENT, WRAP_CONTENT) }
-        val away = text(18f, 0xFF93A099.toInt(), 1).apply {
+        val cross = text(18f, 0xFF93A099.toInt(), 1).apply {
             text = "✕"; contentDescription = "Убрать окно"; gravity = Gravity.CENTER
-            setOnClickListener { closed = true; hide() }
+            setOnClickListener { away() }
         }
         val head = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(away, LinearLayout.LayoutParams(dp(48), dp(44)))
+            addView(cross, LinearLayout.LayoutParams(dp(48), dp(44)))
         }
         val open = View.OnClickListener {
             try { context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: RuntimeException) { Log.w("TalkPanel", "not opened", e) }
@@ -132,7 +145,7 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
             background = GradientDrawable().apply { cornerRadius = dp(22).toFloat(); setColor(0xF2101612.toInt()); setStroke(dp(1), 0xFF1F2822.toInt()) }
             setOnClickListener(open)
             // The owner goes on with something else: the answer is still spoken, but not in the way. While she listens the window stays.
-            setOnTouchListener { _, event -> (event.action == MotionEvent.ACTION_OUTSIDE).also { if (it && answered) { closed = true; hide() } } }
+            setOnTouchListener { _, event -> (event.action == MotionEvent.ACTION_OUTSIDE).also { if (it && answered) away() } }
             val wide = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { rightMargin = dp(12) }
             addView(head, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(question, wide)
@@ -140,5 +153,11 @@ class TalkPanel(private val context: Context, private val scope: CoroutineScope,
         }
     }
 
-    private companion object { const val AFTER_MS = 1_000L; const val TROUBLE_MS = 4_000L }
+    companion object {
+        private const val AFTER_MS = 1_000L
+        private const val TROUBLE_MS = 4_000L
+        /** The owner sees the talk now, in the window or in the app itself. */
+        @Volatile var seen = false
+            private set
+    }
 }
