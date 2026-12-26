@@ -94,6 +94,7 @@ class Assistant(
     private var shots = 0
     /** Questions about a picture whose answers are on their way. */
     private var looks = 0
+    private var silence: Job? = null
     private var warming: Job? = null
     /** Taken before the phrase was over, see [ahead]. */
     private var early: Deferred<Photo>? = null
@@ -172,7 +173,7 @@ class Assistant(
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
         // The question is still being asked, and the camera opens meanwhile.
-        if (text.isNotEmpty()) unheard = false
+        if (text.isNotEmpty()) { unheard = false; if (state.value.translating) stillTranslating() }
         if (state.value.stage == Stage.LISTENING && text.isNotEmpty()) ahead(wake.strip(text) ?: text)
         if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) hush()
         else if (busy() && over(text)) hangUp()
@@ -208,7 +209,12 @@ class Assistant(
                 else if (over(text)) hangUp()
                 else if (bargesIn(text)) { interrupt(); handle(BargeIn.words(text, answered())) }
             called != null -> if (called.isBlank()) { speaker.chime(); keepListening() } else hear(called)
-            state.value.translating && VoiceCommand.of(text) == null -> translate(text, language)
+            state.value.translating -> when (VoiceCommand.of(text)) {
+                VoiceCommand.STOP, VoiceCommand.TRANSLATOR_OFF -> translator(false)
+                // «Спасибо» and «до свидания» are a part of the talk.
+                null, VoiceCommand.END -> if (Keyword.of(text)?.word == Keyword.ORDER) hear(text) else translate(text, language)
+                else -> hear(text)
+            }
             state.value.stage == Stage.LISTENING -> hear(if (settings.bargeIn) BargeIn.words(text, answered()) else text)
         }
     }
@@ -252,6 +258,8 @@ class Assistant(
         doubt = null
         asking = false
         if (busy()) interrupt()
+        // Whoever calls her has something to say to her, not to be translated.
+        if (state.value.translating) translating(false)
         if (settings.ownModel) scope.launch { CommandModel.warm(context) }
         if (settings.ready) scope.launch { try { settings.client().warm() } catch (e: IOException) { Log.i("Assistant", "not warmed: ${e.message}") } catch (_: org.json.JSONException) { } }
         if (state.value.microphone.isNotEmpty()) { speaker.chime(); keepListening(); return }
@@ -935,9 +943,27 @@ class Assistant(
 
     fun translator(on: Boolean) {
         interrupt()
+        translating(on)
+        speak(if (on) "Перевожу разговор с английского и украинского. Ваши слова покажу на экране." else "Переводчик выключен.")
+    }
+
+    private fun translating(on: Boolean) {
         listenToAll(on)
         state.update { it.copy(translating = on) }
-        speak(if (on) "Перевожу разговор с английского и украинского. Ваши слова покажу на экране." else "Переводчик выключен.")
+        stillTranslating()
+    }
+
+    /** Nobody has spoken for a minute: the talk is over, and the microphone must not stay open for nothing. */
+    private fun stillTranslating() {
+        silence?.cancel()
+        if (!state.value.translating) return
+        silence = scope.launch {
+            delay(TRANSLATOR_MS)
+            while (busy() || state.value.live.isNotEmpty()) delay(TRANSLATOR_MS / 6)
+            Log.i(TAG, "nothing to translate for a minute")
+            silence = null
+            translator(false)
+        }
     }
 
     /** Foreign speech is spoken in Russian; Russian speech is only shown, our voice cannot speak other languages. */
@@ -1263,6 +1289,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val QUIET_MS = 25_000L
         private const val CLICK_MS = 4_500L
         private const val EARLY_MS = 6_000L
+        private const val TRANSLATOR_MS = 60_000L
         /** So long she may think without a word. */
         private const val SILENCE_MS = 15_000L
         /** What the phone does by itself. */

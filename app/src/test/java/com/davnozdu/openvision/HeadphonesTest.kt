@@ -40,4 +40,9 @@ class HeadphonesTest {
         for (t in listOf("Сделай", "Сделай фо", "Камера", "Взгляни", "Рая, сними", "Что это")) assertEquals(t, true, LocalCommand.nearsCamera(t))
         for (t in listOf("Который час", "Запиши звук", "Позвони маме", "Что нового")) assertEquals(t, false, LocalCommand.nearsCamera(t))
     }
+
+    @Test fun theTranslatorCanBeStopped() {
+        for (t in listOf("Выключи переводчик", "Стоп, переводчик!", "Хватит переводить", "Переводчик, стоп", "Останови перевод")) assertEquals(t, VoiceCommand.TRANSLATOR_OFF, VoiceCommand.of(t))
+        for (t in listOf("Переведи вывеску", "Мне нужен переводчик")) assertEquals(t, null, VoiceCommand.of(t))
+    }
 }

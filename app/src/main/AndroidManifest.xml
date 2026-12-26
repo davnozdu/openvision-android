@@ -76,6 +76,14 @@
             </intent-filter>
         </activity>
         <activity android:name=".ViewfinderActivity" android:exported="false" android:screenOrientation="portrait" />
+        <!-- «Hey Headphones, assistant»: headphones that ask the phone for its assistant -->
+        <activity android:name=".HeadsetAssistActivity" android:exported="true" android:showWhenLocked="true" android:excludeFromRecents="true"
+            android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <receiver android:name=".tools.ReminderReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
         </receiver>
