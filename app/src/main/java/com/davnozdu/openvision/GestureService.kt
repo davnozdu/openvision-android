@@ -111,6 +111,8 @@ class GestureService : LifecycleService() {
             if (event.repeatCount == 0) AssistantService.tap(this)
             return true
         }
+        // In a phone call every touch belongs to the call.
+        if (Callee.onThePhone(this)) return false
         val settings = Settings(this)
         // Android does not say whose button it was: while the glasses are there, it is theirs.
         val glasses = SoundService.glasses(audio)
