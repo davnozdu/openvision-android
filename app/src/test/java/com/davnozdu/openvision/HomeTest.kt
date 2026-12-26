@@ -44,6 +44,10 @@ class HomeTest {
         assertNull(Keyword.of("Домой далеко?"))
     }
 
+    @Test fun aKeyBrokenIntoLinesIsMended() {
+        assertEquals("abc.DEF-1_2", Settings.pasted(" abc.\n  DEF\r\n-1\u00a0_2\u200b "))
+    }
+
     @Test fun anAddressIsCleanedAndWeighed() {
         assertEquals("https://home.example.org", SmartHome.address(" home.example.org/ "))
         assertEquals("http://home.example.org:8123", SmartHome.address("http://home.example.org:8123/lovelace/0"))

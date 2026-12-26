@@ -31,7 +31,7 @@ class Settings(context: Context) {
         get() = prefs.getString("model_$providerId", null)?.ifBlank { null } ?: provider.model
         set(v) = prefs.edit().putString("model_$providerId", v.trim()).apply()
     var key: String
-        get() = secret("key_$providerId")
+        get() = pasted(secret("key_$providerId"))
         set(v) = keep("key_$providerId", v)
     /** The sign-in to ChatGPT, see [ChatGptPlan]. */
     var chatGpt: String
@@ -47,7 +47,7 @@ class Settings(context: Context) {
     /** «Верно?» after a command that the small model understood, until it is learnt. */
     var askRight by flag("ask_right", true)
     var searchKey: String
-        get() = secret("search_key")
+        get() = pasted(secret("search_key"))
         set(v) = keep("search_key", v)
 
     private fun secret(name: String) = prefs.getString(name, null)?.let { runCatching { Secret.open(it) }.getOrNull() }.orEmpty()
@@ -80,7 +80,7 @@ class Settings(context: Context) {
     var liveService by text("live_service", LIVE.first().id)
     var liveAddress by text("live_address", "")
     var liveKey: String
-        get() = secret("live_key_$liveService")
+        get() = pasted(secret("live_key_$liveService"))
         set(v) = keep("live_key_$liveService", v)
     val liveUrl get() = LIVE.firstOrNull { it.id == liveService }?.url.orEmpty().ifEmpty { liveAddress }
     val liveReady get() = liveKey.isNotEmpty() && com.davnozdu.openvision.live.Rtmp.server(liveUrl) != null
@@ -91,8 +91,8 @@ class Settings(context: Context) {
     /** Home Assistant: its address and a long-lived key, see [SmartHome]. */
     var homeAddress by text("home_address", "")
     var homeToken: String
-        get() = secret("home_token")
-        set(v) = keep("home_token", v)
+        get() = pasted(secret("home_token"))
+        set(v) { keep("home_token", v); homeReadAt = 0 }
     /** Which of the server's assistants gets what the phone does not understand, «conversation.…». */
     var homeAgent by text("home_agent", "")
     /** Its owner has agreed that the key goes over the internet unprotected. */
@@ -137,6 +137,9 @@ class Settings(context: Context) {
     }
 
     companion object {
+        /** A key as it was meant: copied from a page or a message, it may be broken into lines, which no request can carry. */
+        fun pasted(key: String) = key.filter { it in '!'..'~' }
+
         val CAMERA_APPS = listOf("ChatGPT" to listOf("com.openai.chatgpt"), "Gemini" to listOf("com.google.android.apps.bard", "com.google.android.googlequicksearchbox"),
             // Video calls: off until they are chosen.
             "Telegram" to listOf("org.telegram.messenger"), "WhatsApp" to listOf("com.whatsapp", "com.whatsapp.w4b"), "Google Meet" to listOf("com.google.android.apps.tachyon"), "Instagram" to listOf("com.instagram.android"))

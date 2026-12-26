@@ -159,7 +159,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     }
     Title("Управление и звук")
     Card { Item(Icons.Glasses, "Жесты на очках", Callee.of(settings.threeTaps).title) { open(Page.GESTURES) } }
-    Card { Item(Icons.Home, "Умный дом", if (settings.homeReady) "Подключён" else "Не подключён") { open(Page.HOME) } }
+    Card { Item(Icons.Home, "Умный дом", if (!settings.homeReady) "Не подключён" else if (settings.homeReadAt > 0) "Подключён" else "Не проверен") { open(Page.HOME) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
     Update(settings)
@@ -250,7 +250,7 @@ private fun Home(settings: Settings) {
     var busy by remember { mutableStateOf(false) }
     val things by Things.items.collectAsState()
     LaunchedEffect(Unit) { try { Things.load(context) } catch (e: IOException) { result = "Список устройств не прочитался" } }
-    Field("Адрес Home Assistant", address) { address = it; settings.homeAddress = it.trim(); settings.homeBare = false }
+    Field("Адрес Home Assistant", address) { address = it; settings.homeAddress = it.trim(); settings.homeBare = false; settings.homeReadAt = 0 }
     Field("Ключ доступа", settings.homeToken, secret = true) { settings.homeToken = it }
     Note("Ключ: Home Assistant → ваш профиль → Безопасность → Долгосрочные токены доступа → Создать токен. На телефоне он хранится зашифрованным.")
     val bare = SmartHome.address(address).let { it.isNotEmpty() && SmartHome.bare(it) }
