@@ -31,6 +31,11 @@ class DictaphoneTest {
         for (t in listOf("Какой диктофон купить?", "Запиши заметку", "Прибавь звук", "Начни запись", "Запиши видео")) assertEquals(t, false, VoiceCommand.of(t) == VoiceCommand.DICTATE)
         assertEquals(Keyword.SOUND, Keyword.of("Диктофон.")?.word)
         assertEquals(Keyword.NOTE, Keyword.of("Заметка, купить хлеб")?.word)
+        for (t in listOf("Конец записи.", "Ну всё, конец записи!", "Останови запись")) assertEquals(t, true, Keyword.enough(t))
+        for (t in listOf("Это был конец записи альбома", "Запись идёт", "Конец связи", "Стоп")) assertEquals(t, false, Keyword.enough(t))
+        assertNull(Keyword.of("Конец записи"))
+        Keyword.SOUND_END.set("хватит писать")
+        try { assertEquals(true, Keyword.enough("Так, хватит писать")); assertEquals(false, Keyword.enough("Конец записи")) } finally { Keyword.SOUND_END.set("") }
         // It can be given words of its own.
         assertEquals(VoiceCommand.DICTATE, Learned.command("DICTATE")?.voice)
     }

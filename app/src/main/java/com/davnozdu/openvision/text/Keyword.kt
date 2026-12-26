@@ -12,6 +12,8 @@ enum class Keyword(val title: String, val usual: String) {
     NOTE("Записать заметку", "заметка, запиши заметку"),
     /** The sound itself is written, for as long as needed: the word begins it at once. */
     SOUND("Записать звук", "диктофон, аудиозаметка"),
+    /** The end of what [SOUND] began, alone or as the last words of a phrase, see [enough]. */
+    SOUND_END("Закончить запись звука", "конец записи, закончи запись, останови запись"),
     /** The end of the talk that began with [QUESTION]; it may also stand at the end of a phrase, see [over]. */
     END("Закончить диалог", "конец связи");
 
@@ -35,11 +37,17 @@ enum class Keyword(val title: String, val usual: String) {
         }
 
         /** The longest of the key words with which [text] begins; null when there is none. */
-        fun of(text: String): Found? = entries.filter { it != END }.flatMap { k -> k.known().mapNotNull { r -> r.find(text)?.let { k to it.range.last + 1 } } }
+        fun of(text: String): Found? = entries.filter { it != END && it != SOUND_END }.flatMap { k -> k.known().mapNotNull { r -> r.find(text)?.let { k to it.range.last + 1 } } }
             .maxByOrNull { it.second }?.let { (k, end) -> Found(k, text.substring(end).trim()) }
 
         /** She says the end phrase herself, so hearing it proves nothing. */
         fun named(answer: String) = ModelAnswer.plain(answer).let { said -> END.phrases.any { it in said } }
+
+        /** «Ну всё, конец записи»: only the last words count, for anything may be said in a recording. */
+        fun enough(text: String): Boolean {
+            val said = ModelAnswer.plain(text)
+            return SOUND_END.phrases.any { said == it || said.endsWith(" $it") || Learned.alike(said, it) }
+        }
 
         /** «Спасибо, конец связи». */
         fun over(text: String): Boolean {

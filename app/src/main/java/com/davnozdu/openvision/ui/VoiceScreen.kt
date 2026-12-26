@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.davnozdu.openvision.AssistantState
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.Stage
+import com.davnozdu.openvision.text.Keyword
 import kotlinx.coroutines.delay
 
 @Composable
@@ -108,7 +109,7 @@ private fun hint(state: AssistantState, settings: Settings): String {
     val call = settings.wakePhrases.substringBefore(',').trim().replaceFirstChar { it.uppercaseChar() }
     return when {
         state.error.isNotEmpty() -> state.error
-        state.dictating > 0 -> "Чтобы закончить, скажите «Останови запись» или коснитесь очков"
+        state.dictating > 0 -> "Чтобы закончить, скажите «${settings.keywords(Keyword.SOUND_END).substringBefore(',').trim().ifEmpty { Keyword.SOUND_END.usual.substringBefore(',') }}» или коснитесь очков"
         state.live.isNotEmpty() -> state.live
         state.onAir.isNotEmpty() -> state.onAir
         state.meeting -> "Скажите «Закончи конспект», когда закончите"

@@ -153,7 +153,7 @@ class Assistant(
         val called = wake.strip(text)
         if (dictaphone != null && !busy()) {
             val order = VoiceCommand.of(Keyword.of(called ?: text)?.takeIf { it.word == Keyword.ORDER }?.rest ?: called ?: text)
-            if (order == VoiceCommand.DICTATE_STOP || order == VoiceCommand.RECORD_STOP) dictate(false)
+            if (Keyword.enough(text) || order == VoiceCommand.DICTATE_STOP || order == VoiceCommand.RECORD_STOP) dictate(false)
             return
         }
         if (!busy() && judged(called ?: text, called != null)) return
