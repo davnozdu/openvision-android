@@ -7,6 +7,7 @@ import android.util.Log
 import com.davnozdu.openvision.camera.CameraException
 import com.davnozdu.openvision.camera.CameraSource
 import com.davnozdu.openvision.camera.GlassesCamera
+import com.davnozdu.openvision.camera.PhoneCamera
 import com.davnozdu.openvision.camera.Photo
 import com.davnozdu.openvision.camera.VideoRecorder
 import com.davnozdu.openvision.live.AvcTranscoder
@@ -77,7 +78,7 @@ data class AssistantState(
 /** The conversation itself. Everything here runs on the main thread; slow work is handed to other dispatchers. */
 class Assistant(
     private val context: Context, private val scope: CoroutineScope, private val settings: Settings,
-    private val camera: CameraSource, private val phoneCamera: CameraSource, private val speaker: Speaker, private val forgetHeard: () -> Unit,
+    private val camera: CameraSource, private val phoneCamera: PhoneCamera, private val speaker: Speaker, private val forgetHeard: () -> Unit,
     private val listenToAll: (Boolean) -> Unit, private val microphone: (Boolean) -> Unit,
 ) {
     private val tools = Tools(context, settings)
@@ -245,6 +246,7 @@ class Assistant(
         camera.stopRecording()
         recorder?.finish()
         camera.close()
+        phoneCamera.drop()
         CommandModel.release()
     }
 
@@ -288,7 +290,7 @@ class Assistant(
             }
             return
         }
-        if (recorder != null) { speak("Сейчас идёт видео, оно пишется со звуком."); return }
+        if (recorder != null || phoneCamera.filming) { speak("Сейчас идёт видео, оно пишется со звуком."); return }
         if (meeting != null) { speak("Сначала закончите конспект."); return }
         val fresh = Dictaphone(context)
         run {
@@ -303,12 +305,19 @@ class Assistant(
 
     private fun length(seconds: Int) = if (seconds < 60) "меньше минуты" else "минут: ${(seconds + 30) / 60}"
 
-    fun record(on: Boolean) {
+    /** [phone]: with the phone's camera, whatever is worn; without the glasses it is the phone's anyway. */
+    fun record(on: Boolean, phone: Boolean = false) {
         interrupt()
         run(VIDEO_MS) {
             if (on && dictaphone != null) { say("Сначала остановите диктофон."); return@run }
             if (!on) { sayRecorded(); return@run }
-            if (recorder != null) { say("Запись уже идёт."); return@run }
+            if (recorder != null || phoneCamera.filming) { say("Запись уже идёт."); return@run }
+            if (phone || lens(null) === phoneCamera) {
+                phoneCamera.film { scope.launch { run { sayRecorded() } } }
+                state.update { it.copy(recording = true) }
+                say("Записываю телефоном.")
+                return@run
+            }
             val fresh = VideoRecorder(context)
             fresh.onHeadsetNeeded = { scope.launch { if (recorder === fresh) microphone(true) } }
             recorder = fresh
@@ -332,7 +341,7 @@ class Assistant(
             if (!on) { if (broadcast == null) say("Эфир не идёт.") else sayRecorded(); return@run }
             if (broadcast != null) { say("Эфир уже идёт."); return@run }
             if (dictaphone != null) { say("Сначала остановите диктофон."); return@run }
-            if (recorder != null) { say("Сначала остановите запись."); return@run }
+            if (recorder != null || phoneCamera.filming) { say("Сначала остановите запись."); return@run }
             if (!settings.liveReady) { say("Сначала впишите ключ трансляции: Настройки, Прямой эфир."); return@run }
             // H.264 needs half as much again for the same picture.
             val rate = GlassesCamera.wifiBitrate.let { if (settings.liveHevc) it else minOf(6_000_000, it * 3 / 2) }
@@ -403,6 +412,12 @@ class Assistant(
     }
 
     private suspend fun stopRecording(): String {
+        if (phoneCamera.filming) {
+            val video = phoneCamera.stopFilm()
+            state.update { it.copy(recording = false) }
+            filmed = listOfNotNull(video?.toString())
+            return if (video != null) "Видео сохранено в галерею." else "Видео не записалось."
+        }
         val current = recorder ?: return "Запись не идёт."
         recorder = null
         val wasLive = endBroadcast()
@@ -530,6 +545,7 @@ class Assistant(
             // Only the word itself: what it is about comes next.
             pending = found.word
             pendingUntil = SystemClock.elapsedRealtime() + PENDING_MS
+            if (found.word == Keyword.PHONE) warmPhone()
             speaker.chime()
             keepListening()
             return
@@ -546,12 +562,14 @@ class Assistant(
             null -> Unit
         }
         if (key == Keyword.HOME) { home(text); return }
+        if (key == Keyword.PHONE) { byPhone(text); return }
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
         // «Диктофон, выключи» and the like are orders.
         if (key == Keyword.SOUND) { if (text.isEmpty()) perform(text, Understood(voice = VoiceCommand.DICTATE)) else perform(said, Understood(voice = VoiceCommand.of(said))); return }
         if (key == Keyword.NOTE) { perform(text, Understood(local = LocalCommand.TakeNote(text))); return }
         // In a dialog only what is called a command is one.
         if (dialog && !ordered) { perform(text, Understood(VoiceCommand.of(text)?.takeIf { it == VoiceCommand.STOP || it == VoiceCommand.END })); return }
+        LocalCommand.lens(text).let { (bare, phone) -> if (phone == true && VoiceCommand.of(bare) == VoiceCommand.RECORD) { record(true, phone = true); return } }
         // About a picture: only the AI can see.
         if (LocalCommand.last(text) || LocalCommand.look(text)) { perform(text, Understood()); return }
         // First by exact wording, then by likeness; then the small model on the phone; what none understands is for the AI.
@@ -585,14 +603,35 @@ class Assistant(
         run { done("Диалог закончен.") }
     }
 
+    /** «Камера телефона», and the question is still to come: the camera gets ready meanwhile. */
+    private fun warmPhone() {
+        if (phoneCamera.filming) return
+        scope.launch {
+            try { phoneCamera.open() } catch (e: CameraException) { Log.w(TAG, "phone's camera", e); return@launch }
+            delay(PENDING_MS)
+            closeCamera()
+        }
+    }
+
+    /** «Камера телефона, …»: a photo, a video, or a question about what the phone sees. */
+    private fun byPhone(text: String) {
+        when (VoiceCommand.of(text)) {
+            VoiceCommand.RECORD -> { record(true, phone = true); return }
+            VoiceCommand.RECORD_STOP -> { record(false); return }
+            else -> Unit
+        }
+        val photo = LocalCommand.of(text) as? LocalCommand.Photo
+        if (photo != null) perform(text, Understood(local = photo.copy(phone = true))) else look(text, phone = true)
+    }
+
     /** «Взгляни, …»: a picture is taken whatever the question is. */
-    private fun look(question: String) {
-        if (!settings.ready || state.value.cameraOn || picture != null) { perform(question, Understood()); return }
+    private fun look(question: String, phone: Boolean = false) {
+        if (!settings.ready || !phone && (state.value.cameraOn || picture != null)) { perform(question, Understood()); return }
         awaited = false
         line(true, question)
         run {
             say("Снимаю. Посмотрю и отвечу.")
-            answerLater(question)
+            answerLater(question, phone = phone)
             fulfilled = true
         }
     }
@@ -758,8 +797,13 @@ class Assistant(
     private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, quick: Boolean = limit == PHOTO_MS): Photo {
         missed = true
         shots++
+        val began = SystemClock.elapsedRealtime()
         try {
-            withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let { missed = false; return it }
+            withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let {
+                missed = false
+                if (eye === phoneCamera) Log.i(TAG, "photo with the phone in ${SystemClock.elapsedRealtime() - began} ms")
+                return it
+            }
             Log.w(TAG, "no photo in time")
             if (recorder == null && shots == 1) eye.close()
             throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
@@ -777,14 +821,14 @@ class Assistant(
         (LocalCommand.look(question) || LocalCommand.last(question) && shooting?.isActive == true)
 
     /** The picture, the question to the AI and its answer, all aside; she speaks up when it is ready and nobody else is speaking. */
-    private fun answerLater(question: String, save: Boolean = true) {
-        val fresh = !LocalCommand.last(question)
+    private fun answerLater(question: String, save: Boolean = true, phone: Boolean = false) {
+        val fresh = phone || !LocalCommand.last(question)
         val before = shooting
         val talk = startedAt
         var stored = false
         val taking = if (!fresh) null else scope.async {
             before?.join()
-            shoot(lens(LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
+            shoot(lens(if (phone) true else LocalCommand.lens(question).second), true, FULL_MS).also { taken ->
                 if (save) withContext(Dispatchers.IO) { try { taken.save(context); stored = true } catch (e: IOException) { Log.w(TAG, "photo not saved", e) } }
             }
         }

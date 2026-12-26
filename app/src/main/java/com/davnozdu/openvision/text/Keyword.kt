@@ -8,6 +8,8 @@ enum class Keyword(val title: String, val usual: String) {
     QUESTION("Начать диалог", "вопрос, диалог, режим диалога, есть вопрос, у меня вопрос, у меня есть вопрос, хочу спросить, хочу тебя спросить, хочу задать вопрос, можно спросить"),
     /** A picture first, and the question goes with it. */
     LOOK("Посмотреть через камеру и ответить", "взгляни, посмотри сюда, посмотри на это"),
+    /** The same with the phone's camera, whatever else is worn; «сними видео» after it is a video of the phone's. */
+    PHONE("Снять или посмотреть камерой телефона", "камера телефона, используй телефон, используй камеру телефона, через телефон"),
     /** Written down word for word. */
     NOTE("Записать заметку", "заметка, запиши заметку"),
     /** For the smart home, when one is connected. */
