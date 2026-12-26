@@ -44,6 +44,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -93,6 +94,13 @@ class Assistant(
     private var shots = 0
     /** Questions about a picture whose answers are on their way. */
     private var looks = 0
+    private var warming: Job? = null
+    /** Taken before the phrase was over, see [ahead]. */
+    private var early: Deferred<Photo>? = null
+    private var earlyAt = 0L
+    /** Called, and not a word has been heard since. */
+    private var unheard = false
+    @Volatile private var peak = 0
     private var opening = false
     private var picture: Photo? = null
     private var asked = false
@@ -136,6 +144,7 @@ class Assistant(
 
     fun start() {
         settings.applyKeywords()
+        phoneCamera.onShutter = speaker::shutter
         scope.launch(Dispatchers.IO) { Dictaphone.rescue(context) }
         listenOrWait()
         // Switched while nobody talks: at once. After a talk [listenOrWait] looks at the setting itself.
@@ -145,10 +154,26 @@ class Assistant(
     }
 
     /** The microphone has just opened after a tap: from now on words are heard. */
-    fun onMicrophone() { if (asked) { asked = false; speaker.chime(); keepListening() } }
+    /** The phone's camera opens at the first word, and «сделай фото» is taken as soon as it is heard: the end of the phrase is not waited for. */
+    private fun ahead(live: String) {
+        if (phoneCamera.filming) return
+        val word = Keyword.of(live)?.word
+        val said = LocalCommand.of(Keyword.of(live)?.rest ?: live) as? LocalCommand.Photo
+        if (word != Keyword.PHONE && said?.phone != true &&
+            (said?.phone == false || state.value.cameraOn || camera !== phoneCamera && SoundService.near(context.getSystemService(AudioManager::class.java)))) return
+        if (word == Keyword.PHONE || word == Keyword.LOOK || LocalCommand.nearsCamera(live)) warmPhone()
+        if (said == null || said.fine || shots > 0 || early != null && SystemClock.elapsedRealtime() - earlyAt < EARLY_MS) return
+        earlyAt = SystemClock.elapsedRealtime()
+        early = scope.async { phoneCamera.captureBest(quick = true, fine = false) }
+    }
+
+    fun onMicrophone() { if (asked) { asked = false; unheard = true; peak = 0; speaker.chime(); keepListening() } }
 
     fun onLive(text: String) {
         state.update { it.copy(live = text) }
+        // The question is still being asked, and the camera opens meanwhile.
+        if (text.isNotEmpty()) unheard = false
+        if (state.value.stage == Stage.LISTENING && text.isNotEmpty()) ahead(wake.strip(text) ?: text)
         if (busy() && VoiceCommand.of(text) == VoiceCommand.STOP) hush()
         else if (busy() && over(text)) hangUp()
         else if (busy() && bargesIn(text)) {
@@ -260,6 +285,7 @@ class Assistant(
     /** Called from the microphone's thread. */
     fun onSound(pcm: ShortArray, n: Int) {
         if (!busy()) speaker.loudness.hear(pcm, n)
+        if (unheard) for (i in 0 until n) if (pcm[i] > peak) peak = pcm[i].toInt()
         dictaphone?.let { d ->
             // Her own «Записываю» is not a part of it.
             if (!busy()) { val copy = pcm.copyOf(n); scope.launch(taping) { d.sound(copy, n) } }
@@ -609,8 +635,8 @@ class Assistant(
 
     /** «Камера телефона», and the question is still to come: the camera gets ready meanwhile. */
     private fun warmPhone() {
-        if (phoneCamera.filming) return
-        scope.launch {
+        if (phoneCamera.filming || warming?.isActive == true) return
+        warming = scope.launch {
             try { phoneCamera.open() } catch (e: CameraException) { Log.w(TAG, "phone's camera", e); return@launch }
             delay(PENDING_MS)
             closeCamera()
@@ -814,15 +840,17 @@ class Assistant(
         shots++
         val began = SystemClock.elapsedRealtime()
         try {
-            withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let {
+            val taken = early?.takeIf { eye === phoneCamera && !fine && began - earlyAt < EARLY_MS }
+            early = null
+            withTimeoutOrNull(limit) { if (taken != null) taken.await() else if (best) eye.captureBest(quick, fine) else eye.capture() }?.let {
                 missed = false
-                if (eye === phoneCamera) { speaker.shutter(); Log.i(TAG, "photo with the phone in ${SystemClock.elapsedRealtime() - began} ms") }
+                if (eye === phoneCamera) Log.i(TAG, "photo with the phone in ${SystemClock.elapsedRealtime() - began} ms, ahead: ${taken != null}")
                 return it
             }
             Log.w(TAG, "no photo in time")
             if (recorder == null && shots == 1) eye.close()
             throw CameraException("Снимок не получился, камера долго не отвечает. Попробуйте ещё раз")
-        } finally { shots--; closeCamera() }
+        } finally { shots--; if (shots == 0) warming?.cancel(); closeCamera() }
     }
 
     /** The newest picture from the glasses; one that is still on its way is waited for. */
@@ -1156,10 +1184,16 @@ class Assistant(
         microphone(true)
         state.update { it.copy(stage = Stage.LISTENING) }
         window?.cancel()
-        window = scope.launch { delay(seconds * 1000L); if (dialog) hangUp() else listenOrWait() }
+        window = scope.launch {
+            delay(seconds * 1000L)
+            // She closes, and it is heard that she has heard nothing.
+            if (unheard) { unheard = false; Log.i(TAG, "nothing heard, loudest $peak"); speaker.done(); speaker.awaitSilence() }
+            if (dialog) hangUp() else listenOrWait()
+        }
     }
 
     private fun listenOrWait() {
+        if (shots == 0 && early?.isActive != true) { early = null; warming?.cancel(); phoneCamera.close() }
         doubt = null
         asking = false
         val now = state.value
@@ -1227,6 +1261,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val PENDING_MS = 30_000L
         private const val QUIET_MS = 25_000L
         private const val CLICK_MS = 4_500L
+        private const val EARLY_MS = 6_000L
         /** So long she may think without a word. */
         private const val SILENCE_MS = 15_000L
         /** What the phone does by itself. */

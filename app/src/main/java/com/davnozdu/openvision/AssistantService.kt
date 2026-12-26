@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Keeps the assistant alive with the screen off. */
 class AssistantService : LifecycleService() {
@@ -143,10 +145,11 @@ class AssistantService : LifecycleService() {
         val audio = AudioRoute(this, ::hungUp).also { route = it }
         val headset = audio.open(settings.glassesMic, settings.headphones)
         speaker?.headset = audio.headset
-        fun main(action: () -> Unit) { lifecycleScope.launch { action() } }
+        fun main(action: suspend () -> Unit) { lifecycleScope.launch { action() } }
         listener = Listener(models, audio.headset,
             onSound = { pcm, n -> brain.onSound(pcm, n) },
             onReady = { main {
+                if (audio.headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) withTimeoutOrNull(1500) { audio.connected.await() }
                 if (wanted) {
                     val name = headset ?: if (settings.glassesMic) "Телефон (очки не найдены)" else "Телефон"
                     Assistant.state.update { it.copy(microphone = name) }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -22,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.davnozdu.openvision.tools.NotificationReader
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 
@@ -124,6 +126,14 @@ class GestureService : LifecycleService() {
             call(three, if (oncePlayed) 350 else 0)
             return true
         }
+        // No player is there and the button is hers: taken here, for on the way through Android a press may get lost while the screen is locked.
+        if (once && hers()) {
+            Log.i(TAG, "no player: she is called")
+            onceAt = now; oncePlayed = false
+            taken = event.keyCode
+            if (event.repeatCount == 0) AssistantService.tap(this)
+            return true
+        }
         if (once) { onceAt = now; oncePlayed = event.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY }
         val callee = when (event.keyCode) {
             KeyEvent.KEYCODE_MEDIA_NEXT -> two
@@ -136,6 +146,10 @@ class GestureService : LifecycleService() {
         if (event.repeatCount == 0) call(callee, 0)
         return true
     }
+
+    private fun hers() = try {
+        !audio.isMusicActive && getSystemService(MediaSessionManager::class.java).getActiveSessions(ComponentName(this, NotificationReader::class.java)).firstOrNull()?.packageName == packageName
+    } catch (_: SecurityException) { false }
 
     private fun call(callee: Callee, after: Long) {
         Handler(Looper.getMainLooper()).postDelayed({ if (callee == Callee.GEMINI) headset.start() else callee.call(this) }, after)

@@ -68,7 +68,7 @@ sealed interface LocalCommand {
         fun graceMs(said: String): Int {
             val key = Keyword.of(said)
             if (key?.word == Keyword.QUESTION || key?.word == Keyword.NOTE) return 700
-            if (key?.word == Keyword.HOME) return 300
+            if (key?.word == Keyword.HOME || (key?.word == Keyword.PHONE || key?.word == Keyword.LOOK) && key.rest.isNotEmpty()) return 300
             val text = key?.rest ?: said
             if (VoiceCommand.of(text) != null) return 0
             return when (of(text)) {
@@ -79,9 +79,14 @@ sealed interface LocalCommand {
         }
 
         /** «Сделай снимок и скажи, что это»: the picture is wanted at once, for the answer. */
-        fun look(phrase: String) = ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" ").let { look.containsMatchIn(it) || then.containsMatchIn(plainly(it)) || print.containsMatchIn(it) && !kept.containsMatchIn(it) }
+        fun look(phrase: String) = what.matches(ModelAnswer.plain(phrase).split(' ').filter { it !in filler }.joinToString(" ")) || ModelAnswer.plain(phrase).split(' ').filter { it == "скажи" || it !in filler }.joinToString(" ").let { look.containsMatchIn(it) || then.containsMatchIn(plainly(it)) || print.containsMatchIn(it) && !kept.containsMatchIn(it) }
+
+        /** The first words after which a camera may be wanted: it opens while the rest is being said. */
+        private val camera = Regex("^(?:сдела(?:й|ть)|сним(?:и|ай)|снять|сфот[а-я]*|щелкни|запи(?:ши|сать) видео|взгляни|посмотри|прочитай|прочти|что (?:это|здесь|тут|там|передо)|(?:используй )?камер[ау]|используй телефон|через телефон)(?: |$)")
+        fun nearsCamera(live: String) = camera.containsMatchIn(ModelAnswer.plain(live).split(' ').filter { it !in filler }.joinToString(" "))
 
         /** «Сделай фото и …»: whatever comes after that is wanted of the picture. */
+        private val what = Regex("что (?:это|передо мной|я вижу)(?: такое)?")
         private val then = Regex("^(?:и )?(?:(?:сделай|сними|снимай) (?:фото|фотку|фотографию|снимок)|сфотографируй|сфоткай|сфотай|щелкни)(?: \\S+){0,5}? (?:и|а|потом|затем|чтобы|чтоб) \\S")
 
         /** «…и всё», «…и сохрани в галерею» ask for nothing more: every photo is kept. */
@@ -107,7 +112,7 @@ sealed interface LocalCommand {
         fun last(phrase: String) = last.containsMatchIn(ModelAnswer.plain(phrase))
 
         // «Сделай ходу» or «хода» is how the recogniser heard «сделай фото»; nobody says that by itself.
-        private val photo = Regex("^(сделай|сними|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^сделай ход[уа]$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
+        private val photo = Regex("^(сделай|сделать|сними|снять|снимай) (фото|фотку|фотографию|снимок)( на память)?$|^сделай ход[уа]$|^(сфотографируй|сфоткай|сфотай|щелкни)( это| на память)?$|^(фото|снимок)$")
 
         fun of(utterance: String): LocalCommand? {
             val (asked, fine) = fine(utterance)

@@ -1,15 +1,25 @@
 package com.davnozdu.openvision.camera
 
-import androidx.camera.core.SurfaceOrientedMeteringPointFactory
-import androidx.camera.core.FocusMeteringAction
-import androidx.camera.core.CameraControl
-import android.util.Log
-import android.os.SystemClock
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Quality
@@ -18,26 +28,23 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.content.Context
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageCapture
-import androidx.camera.core.ImageCaptureException
-import androidx.camera.core.ImageProxy
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.lifecycle.awaitInstance
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The phone's back camera: when it is asked for, or the glasses are not there. */
 class PhoneCamera(private val context: Context, private val owner: LifecycleOwner) : CameraSource {
@@ -48,45 +55,50 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
     private var ended: CompletableDeferred<Uri?>? = null
     val filming get() = film != null
 
+    /** The picture is being exposed at this moment; its bytes come later. */
+    var onShutter: () -> Unit = {}
+
     override suspend fun open() { ensureOpen() }
 
-    private var control: CameraControl? = null
     private var best = false
-    private var focus: CompletableDeferred<Boolean>? = null
-    private var focusAt = 0L
+    private val opening = Mutex()
 
-    /** The middle of the picture, sharp and well lit. Begun as soon as the camera is there, not only at the shutter. */
-    private fun aim() {
-        val done = CompletableDeferred<Boolean>().also { focus = it }
-        focusAt = SystemClock.elapsedRealtime()
-        val middle = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(.5f, .5f, .25f)
-        val action = FocusMeteringAction.Builder(middle, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).disableAutoCancel().build()
-        val result = control?.startFocusAndMetering(action) ?: run { done.complete(false); return }
-        result.addListener({ done.complete(try { result.get().isFocusSuccessful } catch (_: Exception) { false }) }, ContextCompat.getMainExecutor(context))
+    private enum class Sight { DARK, BLURRED, SHARP }
+    /** The camera keeps the picture sharp by itself while it runs, and says with every frame whether it is: nothing has to be begun anew. */
+    private val sight = MutableStateFlow(Sight.DARK)
+    private val frames = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val focus = result.get(CaptureResult.CONTROL_AF_STATE)
+            val light = result.get(CaptureResult.CONTROL_AE_STATE)
+            val sharp = focus == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED || focus == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+            sight.value = if (sharp && light != CaptureResult.CONTROL_AE_STATE_SEARCHING) Sight.SHARP else Sight.BLURRED
+        }
     }
 
-    /** What was sharp a while ago may not be so any more: the phone has been moved since. */
+    /** The shutter goes at the first sharp frame. A bare wall is never sharp: then the picture is taken as it is. */
     private suspend fun focused() {
         val began = SystemClock.elapsedRealtime()
-        if (focus == null || began - focusAt > FRESH_MS) aim()
-        // A bare wall is never sharp: then the picture is taken as it is.
-        val sharp = withTimeoutOrNull(FOCUS_MS) { focus?.await() }
-        Log.i(TAG, "focus: ${when (sharp) { true -> "sharp"; false -> "not found"; null -> "no time" }}, waited ${SystemClock.elapsedRealtime() - began} ms")
+        withTimeoutOrNull(START_MS) { sight.first { it != Sight.DARK } }
+        val seen = SystemClock.elapsedRealtime()
+        withTimeoutOrNull(FOCUS_MS) { sight.first { it == Sight.SHARP } }
+        Log.i(TAG, "first frame after ${seen - began} ms, ${sight.value} after ${SystemClock.elapsedRealtime() - seen} ms more")
     }
 
     /** [fine]: all that the phone can do, however long it takes; otherwise the focus is our own work and the shutter does not wait. */
-    private suspend fun ensureOpen(fine: Boolean = false): ImageCapture = withContext(Dispatchers.Main) {
-        capture?.takeIf { best || !fine } ?: try {
+    @OptIn(ExperimentalCamera2Interop::class)
+    private suspend fun ensureOpen(fine: Boolean = false): ImageCapture = withContext(Dispatchers.Main) { opening.withLock {
+        capture?.takeIf { best == fine } ?: try {
             val cameras = ProcessCameraProvider.awaitInstance(context)
-            val use = ImageCapture.Builder().setCaptureMode(if (fine) ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(97).build()
+            val use = ImageCapture.Builder().setCaptureMode(if (fine) ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(97)
+                .also { Camera2Interop.Extender(it).setSessionCaptureCallback(frames) }.build()
             cameras.unbindAll()
-            control = cameras.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, use).cameraControl
+            sight.value = Sight.DARK
+            cameras.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, use)
             provider = cameras
             best = fine
-            aim()
             use.also { capture = it }
         } catch (e: IllegalArgumentException) { throw CameraException("Камера телефона недоступна") }
-    }
+    } }
 
     // Android may refuse the camera silently to an app that is not on the screen.
     override suspend fun capture(): Photo = shot(false)
@@ -103,7 +115,6 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
         val use = VideoCapture.withOutput(recorder)
         cameras.unbindAll()
         capture = null
-        focus = null
         try { cameras.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, use) } catch (e: IllegalArgumentException) { throw CameraException("Камера телефона недоступна") }
         provider = cameras
         val name = "phone_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
@@ -150,9 +161,11 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
     private suspend fun take(fine: Boolean): Photo {
         if (filming) throw CameraException("Телефон сейчас пишет видео. Сначала остановите запись")
         val use = ensureOpen(fine)
-        withContext(Dispatchers.Main) { focused() }
+        if (!fine) focused()
         return suspendCancellableCoroutine { continuation ->
             use.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureStarted() = onShutter()
+
                 override fun onCaptureSuccess(image: ImageProxy) {
                     val bytes = image.use { it.planes[0].buffer.let { b -> ByteArray(b.remaining()).also(b::get) } }
                     if (continuation.isActive) continuation.resume(Photo.of(bytes, "image/jpeg"))
@@ -168,12 +181,12 @@ class PhoneCamera(private val context: Context, private val owner: LifecycleOwne
     override fun close() {
         // A photo with the glasses must not end a video with the phone.
         if (filming) return
-        provider?.unbindAll(); provider = null; capture = null; control = null; focus = null
+        provider?.unbindAll(); provider = null; capture = null; sight.value = Sight.DARK
     }
 
     private companion object {
         const val TAG = "PhoneCamera"
-        const val FOCUS_MS = 1200L
-        const val FRESH_MS = 1000L
+        const val START_MS = 1500L
+        const val FOCUS_MS = 400L
     }
 }

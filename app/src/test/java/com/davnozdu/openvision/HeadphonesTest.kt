@@ -25,4 +25,17 @@ class HeadphonesTest {
         assertEquals("сними видео" to true, LocalCommand.lens("Сними видео на телефон"))
         assertEquals(null, Keyword.of("Какая камера у телефона?"))
     }
+
+    @Test fun simpleOrdersNeedNoCloud() {
+        for (t in listOf("Сделай фото", "Сделать фото.", "Рая, сделай фото")) assertEquals(t, LocalCommand.Photo(), LocalCommand.of(t))
+        for (t in listOf("Сделай видео", "Сделать видео", "Сними видео", "Запиши видео")) assertEquals(t, VoiceCommand.RECORD, VoiceCommand.of(t))
+        for (t in listOf("Запиши звук", "Записать звук.", "Запиши на диктофон", "Запиши звук на диктофон")) assertEquals(t, VoiceCommand.DICTATE, VoiceCommand.of(t))
+        for (t in listOf("Что это?", "Скажи, что это?", "Что передо мной?")) assertEquals(t, true, LocalCommand.look(t))
+        assertEquals(false, LocalCommand.look("Что это значит?"))
+    }
+
+    @Test fun theCameraOpensAtTheFirstWord() {
+        for (t in listOf("Сделай", "Сделай фо", "Камера", "Взгляни", "Рая, сними", "Что это")) assertEquals(t, true, LocalCommand.nearsCamera(t))
+        for (t in listOf("Который час", "Запиши звук", "Позвони маме", "Что нового")) assertEquals(t, false, LocalCommand.nearsCamera(t))
+    }
 }
