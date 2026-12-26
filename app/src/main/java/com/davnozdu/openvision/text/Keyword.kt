@@ -10,6 +10,8 @@ enum class Keyword(val title: String, val usual: String) {
     LOOK("Посмотреть через камеру и ответить", "взгляни, посмотри сюда, посмотри на это"),
     /** Written down word for word. */
     NOTE("Записать заметку", "заметка, запиши заметку"),
+    /** For the smart home, when one is connected. */
+    HOME("Управлять умным домом", "дом, умный дом"),
     /** The sound itself is written, for as long as needed: the word begins it at once. */
     SOUND("Записать звук", "диктофон, аудиозаметка"),
     /** The end of what [SOUND] began, alone or as the last words of a phrase, see [enough]. */

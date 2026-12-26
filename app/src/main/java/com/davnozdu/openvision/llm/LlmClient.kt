@@ -78,10 +78,10 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
     }
 
     companion object {
-        internal suspend fun <T> request(url: String, key: String, body: JSONObject?, explain: (Int, String) -> LlmException, read: suspend (HttpURLConnection) -> T): T = withContext(Dispatchers.IO) {
+        internal suspend fun <T> request(url: String, key: String, body: JSONObject?, explain: (Int, String) -> LlmException, connectMs: Int = 15_000, readMs: Int = 60_000, read: suspend (HttpURLConnection) -> T): T = withContext(Dispatchers.IO) {
             val connection = URL(url).openConnection() as HttpURLConnection
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 60_000
+            connection.connectTimeout = connectMs
+            connection.readTimeout = readMs
             connection.setRequestProperty("Authorization", "Bearer $key")
             try {
                 // Blocking I/O does not notice cancellation: «стоп» closes the socket instead.

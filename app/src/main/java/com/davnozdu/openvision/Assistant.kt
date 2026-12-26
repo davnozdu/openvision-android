@@ -15,6 +15,7 @@ import com.davnozdu.openvision.llm.LlmClient
 import com.davnozdu.openvision.speech.Dictaphone
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.text.SentenceSplitter
+import com.davnozdu.openvision.text.HomePhrase
 import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.Scrap
 import com.davnozdu.openvision.text.SpeechText
@@ -98,6 +99,10 @@ class Assistant(
     private var fulfilled = false
     /** She has invited to go on: «новый разговор», «включи камеру». */
     private var awaited = false
+    /** An order for the home that is waiting for «да». */
+    private var homeAsked: String? = null
+    private var homeUntil = 0L
+    private val smartHome = SmartHome(context, settings)
     /** It began with the word «команда», see [Keyword]. */
     private var ordered = false
     /** Only the key word itself was said, the rest is still to come: until when it is waited for. */
@@ -128,6 +133,7 @@ class Assistant(
         listenOrWait()
         // Switched while nobody talks: at once. After a talk [listenOrWait] looks at the setting itself.
         scope.launch { always.collect { on -> if (on != null && !busy() && window?.isActive != true) { listenOrWait(); if (on) microphone(true) } } }
+        if (settings.homeReady) scope.launch { try { Things.load(context) } catch (e: IOException) { Log.w(TAG, "the home not read", e) } }
         scope.launch { try { Lessons.load(context) } catch (e: IOException) { Log.w(TAG, "lessons not read", e) } }
     }
 
@@ -156,6 +162,7 @@ class Assistant(
             if (Keyword.enough(text) || order == VoiceCommand.DICTATE_STOP || order == VoiceCommand.RECORD_STOP) dictate(false)
             return
         }
+        if (!busy() && agreed(called ?: text)) return
         if (!busy() && judged(called ?: text, called != null)) return
         if (meeting != null && !busy()) {
             // At a meeting everything is written down and nothing is answered.
@@ -208,6 +215,7 @@ class Assistant(
         if (dictaphone != null) { dictate(false); return }
         begun = ""
         pending = null
+        homeAsked = null
         dialog = false
         doubt = null
         asking = false
@@ -471,6 +479,36 @@ class Assistant(
         return true
     }
 
+    /** «Да» to «Выполнить?»: only the very next words count. */
+    private fun agreed(text: String): Boolean {
+        val phrase = homeAsked ?: return false
+        homeAsked = null
+        if (SystemClock.elapsedRealtime() > homeUntil) return false
+        val verdict = Verdict.of(text) ?: return false
+        if (verdict.right) home(phrase, true) else { fulfilled = true; run { done("Не выполняю.") } }
+        return true
+    }
+
+    /** «Дом, выключи свет на кухне». */
+    private fun home(phrase: String, sure: Boolean = false) {
+        awaited = false
+        fulfilled = sure || !HomePhrase.grave(phrase)
+        if (!sure) line(true, phrase)
+        run {
+            if (!fulfilled) {
+                homeAsked = phrase
+                homeUntil = SystemClock.elapsedRealtime() + PENDING_MS
+                say("${phrase.trim().trimEnd('.', '!', '?').replaceFirstChar { it.uppercaseChar() }}. Выполнить?")
+                return@run
+            }
+            val answer = smartHome.order(phrase)
+            if (answer == null) done("Готово.") else say(answer)
+            // The server's assistant asks back: the next words are for it.
+            if (answer?.trimEnd()?.endsWith("?") == true) { fulfilled = false; pending = Keyword.HOME; pendingUntil = SystemClock.elapsedRealtime() + PENDING_MS }
+            scope.launch { smartHome.refreshIfOld() }
+        }
+    }
+
     private fun teach(change: (List<Lesson>) -> List<Lesson>) {
         scope.launch { try { Lessons.edit(context, change) } catch (e: IOException) { Log.w(TAG, "lesson not kept", e) } }
     }
@@ -478,7 +516,8 @@ class Assistant(
     private fun handle(said: String) {
         doubt = null
         if (Keyword.over(said)) { hangUp(); return }
-        val found = Keyword.of(said)
+        // Without a smart home «дом» is a word like any other.
+        val found = Keyword.of(said)?.takeIf { it.word != Keyword.HOME || settings.homeReady }
         if (found?.word == Keyword.QUESTION && !dialog) {
             dialog = true
             pending = null
@@ -506,6 +545,7 @@ class Assistant(
             AssistantName.CHATGPT -> { hand(Callee.CHATGPT); return }
             null -> Unit
         }
+        if (key == Keyword.HOME) { home(text); return }
         if (key == Keyword.LOOK) { look(text.ifEmpty { "Что передо мной?" }); return }
         // «Диктофон, выключи» and the like are orders.
         if (key == Keyword.SOUND) { if (text.isEmpty()) perform(text, Understood(voice = VoiceCommand.DICTATE)) else perform(said, Understood(voice = VoiceCommand.of(said))); return }

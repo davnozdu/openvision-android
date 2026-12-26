@@ -66,10 +66,13 @@ import com.davnozdu.openvision.History
 import com.davnozdu.openvision.Lessons
 import com.davnozdu.openvision.Settings
 import com.davnozdu.openvision.SignInService
+import com.davnozdu.openvision.SmartHome
 import com.davnozdu.openvision.SoundService
+import com.davnozdu.openvision.Things
 import com.davnozdu.openvision.Updates
 import com.davnozdu.openvision.llm.ChatGptPlan
 import com.davnozdu.openvision.llm.CommandModel
+import com.davnozdu.openvision.text.HomePhrase
 import com.davnozdu.openvision.text.Keyword
 import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.Lesson
@@ -83,7 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import org.json.JSONException
 
-enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
+enum class Page(val title: String) { ROOT("Настройки"), AI("Искусственный интеллект"), GLASSES("Очки"), LIVE("Прямой эфир"), HOME("Умный дом"), TALK("Разговор"), SOUND("Музыка и передачи"), GESTURES("Жесты на очках"), VOICE("Голос помощника"), SEARCH("Поиск в интернете"), PHONE("Доступ к телефону"), COMMANDS("Быстрые команды"), HISTORY("История разговоров"), ABOUT_ME("О вас") }
 
 @Composable
 fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, actions: Actions) {
@@ -100,6 +103,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.AI -> Ai(settings)
                 Page.GLASSES -> Glasses(settings, glasses, actions)
                 Page.LIVE -> Live(settings)
+                Page.HOME -> Home(settings)
                 Page.TALK -> Talk(settings)
                 Page.SOUND -> Sound(settings)
                 Page.GESTURES -> Gestures(settings)
@@ -117,7 +121,7 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                     Field("О вас и ваших пожеланиях", settings.about, lines = 6) { settings.about = it }
                 }
             }
-            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS && page != Page.LIVE) Note("Изменения подействуют при следующем включении помощника.")
+            if (page != Page.ROOT && page != Page.SOUND && page != Page.GESTURES && page != Page.COMMANDS && page != Page.LIVE && page != Page.HOME) Note("Изменения подействуют при следующем включении помощника.")
         }
     }
 }
@@ -155,6 +159,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     }
     Title("Управление и звук")
     Card { Item(Icons.Glasses, "Жесты на очках", Callee.of(settings.threeTaps).title) { open(Page.GESTURES) } }
+    Card { Item(Icons.Home, "Умный дом", if (settings.homeReady) "Подключён" else "Не подключён") { open(Page.HOME) } }
     Card { Item(Icons.Speaker, "Музыка и передачи", SoundService.mode(settings).title) { open(Page.SOUND) } }
     Title("О приложении")
     Update(settings)
@@ -233,6 +238,58 @@ private fun Live(settings: Settings) {
     }
     Note("HEVC: картинка лучше при том же потоке, и телефон меньше греется. YouTube его принимает, Twitch и многие серверы нет: для них оставьте выключенным.")
     Note("Скажите «Начни эфир» и «Закончи эфир» или дважды нажмите кнопку «Эфир» на главном экране. «Рая» скажет «Вы в эфире», когда сервер примет видео. Всё, что видят и слышат очки, уходит зрителям, и её голос тоже может быть слышен. Размер картинки такой же, как у записи: Очки → «Чёткое видео».")
+}
+
+/** Home Assistant. */
+@Composable
+private fun Home(settings: Settings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf(settings.homeAddress) }
+    var result by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val things by Things.items.collectAsState()
+    LaunchedEffect(Unit) { try { Things.load(context) } catch (e: IOException) { result = "Список устройств не прочитался" } }
+    Field("Адрес Home Assistant", address) { address = it; settings.homeAddress = it.trim(); settings.homeBare = false }
+    Field("Ключ доступа", settings.homeToken, secret = true) { settings.homeToken = it }
+    Note("Ключ: Home Assistant → ваш профиль → Безопасность → Долгосрочные токены доступа → Создать токен. На телефоне он хранится зашифрованным.")
+    val bare = SmartHome.address(address).let { it.isNotEmpty() && SmartHome.bare(it) }
+    if (bare) {
+        key(address) { Card { Toggle("Разрешить без защиты", settings.homeBare) { settings.homeBare = it } } }
+        Note("Этот адрес начинается с http, и ключ пойдёт через интернет открыто. Кто его перехватит, сможет управлять домом. Надёжнее настроить вход по https.")
+    }
+    Button({
+        scope.launch {
+            busy = true
+            result = if (settings.homeUrl.isEmpty()) "Проверьте адрес" else if (settings.homeToken.isEmpty()) "Нужен ключ доступа" else if (!settings.homeReady) "Сначала разрешите вход без защиты или укажите адрес с https"
+                else try { "Подключено, устройств и сценариев: ${SmartHome(context, settings).refresh()}" } catch (e: IOException) { e.message ?: "Умный дом не отвечает" }
+            busy = false
+        }
+    }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Проверить и обновить список") }
+    if (result.isNotEmpty()) Text(result, Modifier.padding(horizontal = 4.dp))
+    val agents = things.orEmpty().filter { it.id.startsWith(SmartHome.AGENT) }
+    if (agents.isNotEmpty()) {
+        Title("Ассистент на сервере")
+        // The choice is made at the first reading of the list.
+        var agent by remember(things) { mutableStateOf(settings.homeAgent) }
+        Card {
+            agents.forEachIndexed { i, a ->
+                if (i > 0) Divider()
+                Row(Modifier.fillMaxWidth().selectable(agent == a.id, role = Role.RadioButton) { settings.homeAgent = a.id; agent = a.id }.heightIn(min = 60.dp).padding(horizontal = 16.dp),
+                    Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Text(a.name, Modifier.weight(1f))
+                    if (agent == a.id) Icon(Icons.Check, null, tint = Palette.Accent)
+                }
+            }
+        }
+        Note("Ему «Рая» передаёт то, что не поняла сама: вопросы и сложные просьбы.")
+    }
+    Title("Проверка фразы")
+    var phrase by remember { mutableStateOf("") }
+    OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth(), label = { Text("Например «выключи свет на кухне»") }, shape = RoundedCornerShape(16.dp), singleLine = true)
+    if (phrase.isNotBlank()) Text(HomePhrase.parse(phrase, things.orEmpty())?.let { "Выполнит сразу: ${it.title}, ${it.service.substringAfter('/')}" } ?: "Спросит ассистента на сервере", Modifier.padding(horizontal = 4.dp))
+    Note("Здесь ничего не включается, видно только, как «Рая» поняла фразу.")
+    Note("Скажите «Дом, выключи свет на кухне» или «Дом, запусти» и название сценария. Простые просьбы «Рая» понимает сама и сразу отправляет серверу, остальное передаёт ассистенту на сервере. Про замки, двери, ворота, сигнализацию, газ и плиту она сначала переспросит. Слово «дом» меняется в «Быстрых командах».")
 }
 
 @Composable

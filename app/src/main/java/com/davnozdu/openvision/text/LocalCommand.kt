@@ -68,6 +68,7 @@ sealed interface LocalCommand {
         fun graceMs(said: String): Int {
             val key = Keyword.of(said)
             if (key?.word == Keyword.QUESTION || key?.word == Keyword.NOTE) return 700
+            if (key?.word == Keyword.HOME) return 300
             val text = key?.rest ?: said
             if (VoiceCommand.of(text) != null) return 0
             return when (of(text)) {

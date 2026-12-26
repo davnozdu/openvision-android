@@ -88,6 +88,20 @@ class Settings(context: Context) {
     var liveKeep by flag("live_keep", true)
     /** HEVC as it comes from the glasses, without turning it into H.264. */
     var liveHevc by flag("live_hevc", false)
+    /** Home Assistant: its address and a long-lived key, see [SmartHome]. */
+    var homeAddress by text("home_address", "")
+    var homeToken: String
+        get() = secret("home_token")
+        set(v) = keep("home_token", v)
+    /** Which of the server's assistants gets what the phone does not understand, «conversation.…». */
+    var homeAgent by text("home_agent", "")
+    /** Its owner has agreed that the key goes over the internet unprotected. */
+    var homeBare by flag("home_bare", false)
+    var homeReadAt: Long
+        get() = prefs.getLong("home_read_at", 0)
+        set(v) = prefs.edit().putLong("home_read_at", v).apply()
+    val homeUrl get() = SmartHome.address(homeAddress)
+    val homeReady get() = homeUrl.isNotEmpty() && homeToken.isNotEmpty() && (homeBare || !SmartHome.bare(homeUrl))
     /** Whom two and three taps on the temple call, see [GestureService]. */
     var twoTaps by text("two_taps", "player")
     var threeTaps by text("three_taps", "gemini")
