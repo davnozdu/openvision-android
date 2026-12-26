@@ -78,6 +78,7 @@ final class Band {
             // «log.tag.OchkiBand» VERBOSE: always, for trying.
             boolean change = asked > 4900 && (forbidden(asked) || forbidden(home) || Log.isLoggable(TAG, Log.VERBOSE));
             if (change) band.setInt(value, CHANNEL);
+            Station.look();
             Log.i(TAG, "asked " + asked + ", the phone is on " + home + (change ? ": " + CHANNEL : ": as it is"));
         }
     }

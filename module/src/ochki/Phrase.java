@@ -41,6 +41,7 @@ final class Phrase {
         Phrase phrase = new Phrase(root);
         Captures.install(() -> phrase.allowed('i'));
         Band.install();
+        Station.install();
         Thread t = new Thread(phrase::watch, "ochki-phrase");
         t.setDaemon(true);
         t.start();
