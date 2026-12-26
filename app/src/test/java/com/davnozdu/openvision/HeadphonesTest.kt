@@ -29,6 +29,8 @@ class HeadphonesTest {
     @Test fun simpleOrdersNeedNoCloud() {
         for (t in listOf("Сделай фото", "Сделать фото.", "Рая, сделай фото")) assertEquals(t, LocalCommand.Photo(), LocalCommand.of(t))
         for (t in listOf("Сделай видео", "Сделать видео", "Сними видео", "Запиши видео")) assertEquals(t, VoiceCommand.RECORD, VoiceCommand.of(t))
+        for (t in listOf("Стоп видео", "Стоп, видео!", "Видео стоп", "Закончи видео", "Хватит снимать", "Останови запись")) assertEquals(t, VoiceCommand.RECORD_STOP, VoiceCommand.of(t))
+        for (t in listOf("Стоп диктофон", "Стоп, диктофон.", "Диктофон, стоп!", "Останови диктофон", "Стоп звук")) assertEquals(t, VoiceCommand.DICTATE_STOP, VoiceCommand.of(t))
         for (t in listOf("Запиши звук", "Записать звук.", "Запиши на диктофон", "Запиши звук на диктофон")) assertEquals(t, VoiceCommand.DICTATE, VoiceCommand.of(t))
         for (t in listOf("Что это?", "Скажи, что это?", "Что передо мной?")) assertEquals(t, true, LocalCommand.look(t))
         assertEquals(false, LocalCommand.look("Что это значит?"))

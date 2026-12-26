@@ -678,7 +678,8 @@ class Assistant(
             VoiceCommand.QUIETER -> { volume(false); return }
             VoiceCommand.NEW_CHAT -> { startAnew(); speak("Начинаем заново."); return }
             VoiceCommand.CAMERA_ON -> { cameraMode(true); return }
-            VoiceCommand.CAMERA_OFF -> { cameraMode(false); return }
+            // «Останови видео» while one is being filmed means the film, not the camera.
+            VoiceCommand.CAMERA_OFF -> { if (recorder != null || phoneCamera.filming) record(false) else cameraMode(false); return }
             VoiceCommand.TRANSLATOR_ON -> { translator(true); return }
             VoiceCommand.TRANSLATOR_OFF -> { translator(false); return }
             VoiceCommand.MEETING_ON -> { meeting(true); return }
