@@ -634,8 +634,10 @@ class Assistant(
         awaited = false
         line(true, question)
         run {
-            say("Снимаю. Посмотрю и отвечу.")
+            val byPhone = phone || lens(LocalCommand.lens(question).second) === phoneCamera
+            if (!byPhone) say("Снимаю. Посмотрю и отвечу.")
             answerLater(question, phone = phone)
+            if (byPhone) clicked()
             fulfilled = true
         }
     }
@@ -669,8 +671,10 @@ class Assistant(
             if (local != null && inTime { fulfil(local, text) }) { fulfilled = true; Log.i(TAG, "done on the phone: ${local::class.simpleName}"); return@run }
             doubt = null
             if (later(text)) {
-                say(if (LocalCommand.last(text)) "Снимок ещё идёт с очков. Посмотрю и отвечу." else "Снимаю. Посмотрю и отвечу.")
+                val byPhone = !LocalCommand.last(text) && lens(LocalCommand.lens(text).second) === phoneCamera
+                if (!byPhone) say(if (LocalCommand.last(text)) "Снимок ещё идёт с очков. Посмотрю и отвечу." else "Снимаю. Посмотрю и отвечу.")
                 answerLater(text)
+                if (byPhone) clicked()
                 fulfilled = true
                 return@run
             }
@@ -701,7 +705,7 @@ class Assistant(
                 val eye = lens(command.phone)
                 // Nothing is waited for: the shutter is heard in the glasses, and she is free for the next command.
                 shootAside(eye, command.fine)
-                if (eye === phoneCamera && camera !== phoneCamera) say("Снимаю телефоном.") else done("Снимаю.")
+                if (eye === phoneCamera) clicked() else done("Снимаю.")
             }
             LocalCommand.Time -> say("Сейчас " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm")) + ".")
             LocalCommand.Date -> say("Сегодня " + Aloud.date(java.time.LocalDate.now()) + ".")
@@ -798,6 +802,13 @@ class Assistant(
         }
     }
 
+    /** The phone's picture is there in a second or two: instead of words its shutter is heard, before the microphone closes and the
+     * headphones change over to music, where a short sound would be lost. */
+    private suspend fun clicked() {
+        line(false, "Снимаю телефоном.")
+        withTimeoutOrNull(CLICK_MS) { shooting?.join() }
+    }
+
     private suspend fun shoot(eye: CameraSource, best: Boolean, limit: Long = PHOTO_MS, fine: Boolean = false, quick: Boolean = limit == PHOTO_MS): Photo {
         missed = true
         shots++
@@ -805,7 +816,7 @@ class Assistant(
         try {
             withTimeoutOrNull(limit) { if (best) eye.captureBest(quick, fine) else eye.capture() }?.let {
                 missed = false
-                if (eye === phoneCamera) Log.i(TAG, "photo with the phone in ${SystemClock.elapsedRealtime() - began} ms")
+                if (eye === phoneCamera) { speaker.shutter(); Log.i(TAG, "photo with the phone in ${SystemClock.elapsedRealtime() - began} ms") }
                 return it
             }
             Log.w(TAG, "no photo in time")
@@ -1215,6 +1226,7 @@ ${if (tools.phone.on) "Просят позвонить: сразу найди н
         private const val TAG = "Assistant"
         private const val PENDING_MS = 30_000L
         private const val QUIET_MS = 25_000L
+        private const val CLICK_MS = 4_500L
         /** So long she may think without a word. */
         private const val SILENCE_MS = 15_000L
         /** What the phone does by itself. */

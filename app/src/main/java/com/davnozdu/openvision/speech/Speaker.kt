@@ -17,7 +17,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
+import kotlin.math.exp
 import kotlin.math.min
+import kotlin.random.Random
 import kotlin.math.sin
 
 /** Speaks phrases one after another; the next one is synthesized while the current one sounds. */
@@ -113,6 +115,9 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
     /** One short low tone: «сделано». */
     fun done() = enqueue(Phrase(generation.get(), null, DONE))
 
+    /** The click of a shutter: a phone in the hand takes its picture without a sound of its own. */
+    fun shutter() = enqueue(Phrase(generation.get(), null, SHUTTER))
+
     private fun enqueue(phrase: Phrase) { waiting.update { it + 1 }; texts.trySend(phrase) }
 
     fun stop() { generation.incrementAndGet() }
@@ -130,6 +135,11 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
             val fade = min(1.0, min(t, half - t) / 480.0)
             (sin(2 * PI * (if (i < half) 660 else 880) * t / NativeTts.RATE) * fade * 5000).toInt().toShort()
         }
+        /** Two dry clicks, the curtain opens and closes. */
+        val SHUTTER = Random(7).let { noise -> ShortArray(NativeTts.RATE * 16 / 100) { i ->
+            val t = i % (NativeTts.RATE * 8 / 100) / NativeTts.RATE.toDouble()
+            ((noise.nextDouble() * 2 - 1) * exp(-t * 90) * 11000).toInt().toShort()
+        } }
         val DONE = ShortArray(NativeTts.RATE * 12 / 100) { i ->
             val fade = min(1.0, min(i, NativeTts.RATE * 12 / 100 - i) / 480.0)
             (sin(2 * PI * 523 * i / NativeTts.RATE) * fade * 5000).toInt().toShort()
