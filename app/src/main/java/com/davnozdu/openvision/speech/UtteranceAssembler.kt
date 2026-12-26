@@ -13,22 +13,40 @@ class UtteranceAssembler(private val grace: (String) -> Int = { 700 }) {
     private var open = ""
     private var quietMs = 0
 
+    /** How sure the engine is that the phrase is over, when it is not sure enough: then it keeps the words back for three
+     * seconds of silence. Below zero: no such doubt. */
+    private var doubt = -1f
+    private var doubtMs = 0
+    private var floor = 0
+
+    /** The words are here, and it is silent, but the engine still waits for more: see [close]. */
+    val stuck: Boolean get() = doubt >= 0 && open.isNotEmpty() && doubtMs >= patience()
+
+    /** A command that is whole needs nothing more; the rest gets a second, unless its last word or the voice promises more. */
+    private fun patience() = grace(live).let { g -> if (g <= 300) 400 else if (g <= 700 && doubt >= UNCERTAIN) g + 300 else Int.MAX_VALUE }
+
     /** The language of the last words, when the session listens to several. */
     var language = "ru"
 
     /** What has been heard so far, for the screen and for interrupting. */
     val live: String get() = join(done.toString(), open)
 
-    /** [events] for the last [audioMs] of audio; returns a finished utterance or null. */
-    fun accept(events: String?, audioMs: Int): String? {
+    /** [events] for the last [audioMs] of audio; returns a finished utterance or null. [level]: how loud that audio was. */
+    fun accept(events: String?, audioMs: Int, level: Int = 0): String? {
         quietMs += audioMs
+        if (doubt >= 0) {
+            doubtMs += audioMs
+            // Speech again: the engine was right, and the phrase goes on.
+            if (level > maxOf(floor * 3, LEAST_VOICE)) doubt = -1f
+        }
         if (events != null) {
             val list = JSONArray(events)
             for (i in 0 until list.length()) {
                 val e = list.getJSONObject(i)
                 when (e.optString("type")) {
                     "language" -> language = e.optString("lang", language)
-                    "commit" -> { append(words(e.optJSONArray("words"))); open = ""; quietMs = 0 }
+                    "eou" -> { doubt = e.optDouble("p", 1.0).toFloat().takeIf { it <= 0.5f } ?: -1f; doubtMs = 0; floor = level }
+                    "commit" -> { doubt = -1f; append(words(e.optJSONArray("words"))); open = ""; quietMs = 0 }
                     "partial" -> {
                         open = join(words(e.optJSONArray("open")), words(e.optJSONArray("tail")))
                         if (open.isNotEmpty()) quietMs = 0
@@ -40,7 +58,15 @@ class UtteranceAssembler(private val grace: (String) -> Int = { 700 }) {
         return done.toString().also { reset() }
     }
 
-    fun reset() { done.setLength(0); open = ""; quietMs = 0 }
+    /** The phrase was ended by us: [events] with its last words. */
+    fun close(events: String?): String? {
+        accept(events, 0)
+        val said = live.removeSuffix("...").trim()
+        reset()
+        return said.ifEmpty { null }
+    }
+
+    fun reset() { done.setLength(0); open = ""; quietMs = 0; doubt = -1f }
 
     private fun append(text: String) { val all = join(done.toString(), text); done.setLength(0); done.append(all) }
 
@@ -55,4 +81,10 @@ class UtteranceAssembler(private val grace: (String) -> Int = { 700 }) {
     }
 
     private fun join(a: String, b: String) = if (a.isEmpty()) b else if (b.isEmpty()) a else "$a $b"
+
+    private companion object {
+        /** Below this the voice clearly goes on. */
+        const val UNCERTAIN = 0.3f
+        const val LEAST_VOICE = 200
+    }
 }

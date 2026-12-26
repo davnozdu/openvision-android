@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.net.Uri
@@ -26,8 +27,10 @@ import com.davnozdu.openvision.speech.Listener
 import com.davnozdu.openvision.speech.SoundFocus
 import com.davnozdu.openvision.speech.Speaker
 import com.davnozdu.openvision.speech.SpeechModels
+import com.davnozdu.openvision.text.Hints
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +59,10 @@ class AssistantService : LifecycleService() {
     private var ready: Pair<SpeechModels, Settings>? = null
     private var buttons: MediaSession? = null
     private val focus by lazy { SoundFocus(this) }
+    /** When the microphone last failed. */
+    private var failedAt = 0L
+    /** It rings: the headset and its microphone belong to the call. */
+    private val ringing = AudioManager.OnModeChangedListener { if (it == AudioManager.MODE_RINGTONE || it == AudioManager.MODE_IN_CALL) assistant?.phoneRings() }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -120,6 +127,7 @@ class AssistantService : LifecycleService() {
                 isActive = true
             }
             ready = models to settings
+            getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, ringing)
             launch {
                 Assistant.state.map { it.stage == Stage.LISTENING || it.stage == Stage.THINKING || it.stage == Stage.SPEAKING || it.looking }.distinctUntilChanged().collectLatest { talking ->
                     // Music comes back once the call channel is closed: before that it would sound like a telephone.
@@ -146,7 +154,7 @@ class AssistantService : LifecycleService() {
         val headset = audio.open(settings.glassesMic, settings.headphones)
         speaker?.headset = audio.headset
         fun main(action: suspend () -> Unit) { lifecycleScope.launch { action() } }
-        listener = Listener(models, audio.headset,
+        listener = Listener(models, audio.headset, Hints.of(settings.wakePhrases),
             onSound = { pcm, n -> brain.onSound(pcm, n) },
             onReady = { main {
                 if (audio.headset?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) withTimeoutOrNull(1500) { audio.connected.await() }
@@ -158,7 +166,21 @@ class AssistantService : LifecycleService() {
             } },
             onLive = { main { if (wanted) brain.onLive(it) } },
             onUtterance = { text, language -> main { if (wanted) brain.onUtterance(text, language) } },
-            onError = { main { fail(it) } }).also { if (allLanguages) it.translate(true) }
+            onError = { main { broken(it) } }).also { if (allLanguages) it.translate(true) }
+    }
+
+    /** Another app may take the microphone for a moment, or the headset goes away: it is opened anew once; when that does not help,
+     * the talk is over, but she stays and can be called again. */
+    private suspend fun broken(why: String) {
+        val again = SystemClock.elapsedRealtime() - failedAt > 10_000
+        failedAt = SystemClock.elapsedRealtime()
+        Log.w("AssistantService", "microphone: $why, once more: $again")
+        if (!again) {
+            assistant?.enough()
+            wanted = false
+            Assistant.state.update { it.copy(error = why) }
+        }
+        changing.withLock { close(); if (wanted) { delay(400); if (wanted) open() } }
     }
 
     private fun hungUp() {
@@ -183,6 +205,7 @@ class AssistantService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (ready != null) getSystemService(AudioManager::class.java).removeOnModeChangedListener(ringing)
         buttons?.release()
         focus.give()
         assistant?.close()

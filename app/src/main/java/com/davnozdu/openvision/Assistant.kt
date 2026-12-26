@@ -31,6 +31,7 @@ import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.Lesson
 import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.LocalCommand
+import com.davnozdu.openvision.text.Misheard
 import com.davnozdu.openvision.text.ModelAnswer
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
@@ -111,8 +112,8 @@ class Assistant(
     private var opening = false
     private var picture: Photo? = null
     private var asked = false
-    /** What the small model has understood and the owner has not confirmed yet. */
     private class TooLong : IOException()
+    /** What the small model has understood and the owner has not confirmed yet. */
     private class Doubt(val phrase: String, val command: String, val done: Understood)
     private var doubt: Doubt? = null
     /** «Верно?» has sounded, and its answer is waited for: two seconds and no longer. */
@@ -161,7 +162,6 @@ class Assistant(
         scope.launch { try { Lessons.load(context) } catch (e: IOException) { Log.w(TAG, "lessons not read", e) } }
     }
 
-    /** The microphone has just opened after a tap: from now on words are heard. */
     /** The phone's camera opens at the first word, and «сделай фото» is taken as soon as it is heard: the end of the phrase is not waited for. */
     private fun ahead(live: String) {
         if (phoneCamera.filming) return
@@ -175,6 +175,7 @@ class Assistant(
         early = scope.async { phoneCamera.captureBest(quick = true, fine = false) }
     }
 
+    /** The microphone has just opened after a tap: from now on words are heard. */
     fun onMicrophone() { if (asked) { asked = false; unheard = true; peak = 0; speaker.chime(); keepListening() } }
 
     fun onLive(text: String) {
@@ -195,7 +196,8 @@ class Assistant(
         else if (state.value.stage == Stage.LISTENING && text.isNotEmpty() && (!asking || Verdict.of(text) != null)) keepListening()
     }
 
-    fun onUtterance(text: String, language: String) {
+    fun onUtterance(heard: String, language: String) {
+        val text = if (state.value.translating || meeting != null) heard else Misheard.mend(heard)
         val called = wake.strip(text)
         if (dictaphone != null && !busy()) {
             val order = VoiceCommand.of(Keyword.of(called ?: text)?.takeIf { it.word == Keyword.ORDER }?.rest ?: called ?: text)
@@ -255,6 +257,14 @@ class Assistant(
 
     /** The talk was ended on the glasses. */
     fun enough() { if (dictaphone != null) dictate(false) else if (busy() || state.value.stage == Stage.LISTENING) finish() }
+
+    /** She is silent and lets go of the microphone; what is being recorded goes on. */
+    fun phoneRings() {
+        if (!busy() && state.value.stage != Stage.LISTENING) return
+        Log.i(TAG, "the phone rings")
+        if (state.value.translating) translating(false)
+        finish()
+    }
 
     /** Called by «Hey Meta»: whatever she is doing, she listens now. */
     fun call() {
@@ -926,7 +936,9 @@ class Assistant(
                 ""
             } catch (e: CameraException) { e.message.orEmpty()
             } catch (e: IOException) { Log.w(TAG, "photo not saved", e); "Снимок не сохранился, проверьте место на телефоне."
-            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет." }
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); "Камера очков не отвечает, снимка нет."
+            } catch (e: CancellationException) { throw e
+            } catch (e: RuntimeException) { Log.e(TAG, "photo", e); "Снимок не получился." }
             if (trouble.isEmpty()) return@launch
             aloud(trouble)
         }
@@ -1005,7 +1017,10 @@ class Assistant(
             } catch (e: CameraException) { trouble = e.message.orEmpty()
             } catch (e: IOException) { Log.w(TAG, "no answer about the picture", e); trouble = "Про снимок ответить не получилось: нет связи с ИИ."
             } catch (e: org.json.JSONException) { Log.w(TAG, "bad reply", e); trouble = "Про снимок ответить не получилось."
-            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); trouble = "Камера очков не отвечает, снимка нет." } finally { if (speaking && trouble.isNotEmpty()) words.trySend(" Ответ оборвался."); words.close() }
+            } catch (e: com.meta.wearable.dat.core.types.WearablesException) { Log.w(TAG, "glasses", e); trouble = "Камера очков не отвечает, снимка нет."
+            } catch (e: CancellationException) { throw e
+            } catch (e: RuntimeException) { Log.e(TAG, "picture", e); trouble = "Про снимок ответить не получилось."
+            } finally { if (speaking && trouble.isNotEmpty()) words.trySend(" Ответ оборвался."); words.close() }
             Log.i(TAG, "answer about the picture after ${SystemClock.elapsedRealtime() - began} ms")
             if (!speaking && trouble.isNotEmpty() && talk == startedAt) aloud(trouble)
         }.invokeOnCompletion { quiet.cancel() }
@@ -1195,6 +1210,11 @@ class Assistant(
             } catch (e: org.json.JSONException) {
                 Log.w(TAG, "bad reply", e)
                 say("Сервер ИИ прислал непонятный ответ.")
+            } catch (e: RuntimeException) {
+                // An access taken back, a broken gallery: she says so and goes on, instead of falling with the whole app.
+                Log.e(TAG, "unexpected", e)
+                doubt = null
+                say("Не получилось. Попробуйте ещё раз.")
             }
             remember()
             speaker.awaitSilence()
@@ -1343,6 +1363,7 @@ class Assistant(
         if (shots == 0 && early?.isActive != true) { early = null; warming?.cancel(); phoneCamera.close() }
         doubt = null
         asking = false
+        Keyword.dictating = false
         val now = state.value
         val open = settings.alwaysListen || now.translating || now.meeting || dictaphone != null || recorder?.needsHeadset == true
         val waits = !now.translating && !now.meeting && dictaphone == null && (settings.wakeRequired || !settings.alwaysListen)

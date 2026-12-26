@@ -113,7 +113,7 @@ object Slots {
     fun timer(phrase: String): LocalCommand? {
         val text = figures(trimmed(phrase))
         if ("секунд" in text) return null
-        return (span(text, "на") ?: span(text, "через") ?: span(text, ""))?.let { LocalCommand.Remind(it.value, "Время вышло") }
+        return (span(text, "на") ?: span(text, "через") ?: span(text, ""))?.let { LocalCommand.Remind(it.value, LocalCommand.TIMER) }
     }
 
     private fun String.without(range: IntRange) = (substring(0, range.first) + " " + substring(range.last + 1)).replace(re(" +"), " ").trim()

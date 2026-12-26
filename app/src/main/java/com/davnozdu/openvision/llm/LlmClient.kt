@@ -45,6 +45,9 @@ class LlmClient(baseUrl: String, private val key: String, private val model: Str
         }
     }
 
+    /** The connection is ready before the question is: a third of a second less to wait. */
+    override suspend fun warm() { models() }
+
     override suspend fun models(): List<String> = request("$base/models", key, null, this::explain) { connection ->
         val list = JSONObject(connection.inputStream.bufferedReader().use { it.readText() }).getJSONArray("data")
         (0 until list.length()).map { list.getJSONObject(it).getString("id").removePrefix("models/") }.sorted()

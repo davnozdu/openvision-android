@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -45,10 +46,11 @@ class Chain(private val links: List<Link>, private val health: Health, private v
     override suspend fun reply(messages: List<JSONObject>, tools: JSONArray?, onText: suspend (String) -> Unit): StreamedReply {
         val order = order()
         var first: Exception? = null
+        var got: StreamedReply? = null
         val refused = mutableListOf<Pair<String, Exception>>()
         for ((i, link) in order.withIndex()) {
             var spoke = false
-            val trouble = try {
+            suspend fun once(): Exception? = try {
                 val patience = if (i == order.lastIndex) null else if (messages.any { it.opt("content") is JSONArray }) SEEING_MS else PATIENCE_MS
                 val reply = within(patience, { sign -> link.model.reply(fit(messages, link.id), tools) { spoke = true; sign(); onText(it) } })
                 // Only now is it known that the network is there and the fault was theirs.
@@ -56,8 +58,18 @@ class Chain(private val links: List<Link>, private val health: Health, private v
                 health.well(link.id)
                 if (i > 0 || refused.isNotEmpty()) log("${link.id} has answered")
                 lookAgain(link.id)
-                return reply
+                got = reply
+                null
             } catch (e: CancellationException) { throw e } catch (e: IOException) { e } catch (e: JSONException) { e }
+            val began = System.nanoTime()
+            var trouble = once()
+            // Wi-Fi gave way to the mobile network, or the server closed an old connection: at once the same again.
+            if (trouble != null && !spoke && trouble !is LlmException && trouble !is Slow && trouble is IOException && System.nanoTime() - began < HASTE_NS) {
+                log("${link.id}: ${trouble.message}, once more")
+                delay(300)
+                trouble = once()
+            }
+            if (trouble == null) return got!!
             log("${link.id}: ${trouble.message}")
             // Half of an answer has been spoken already: another one from the beginning would only confuse.
             if (spoke) throw trouble
@@ -114,6 +126,7 @@ class Chain(private val links: List<Link>, private val health: Health, private v
         const val PATIENCE_MS = 7_000L
         const val SEEING_MS = 15_000L
         private const val MINUTE = 60_000L
+        private const val HASTE_NS = 2_000_000_000L
         private val aside = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
         /** The marks that one service leaves on its calls are not understood by another. */

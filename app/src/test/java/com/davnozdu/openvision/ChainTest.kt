@@ -52,6 +52,17 @@ class ChainTest {
         assertEquals("", kept)
     }
 
+    @Test fun aConnectionThatBrokeAtOnceIsTriedOnceMore() {
+        var times = 0
+        val gpt = Fake { if (++times == 1) throw IOException("unexpected end of stream"); "Рассеяние." }
+        assertEquals("Рассеяние.", chain("chatgpt" to gpt).ask())
+        assertEquals(2, gpt.asked)
+        // A refusal is a refusal.
+        val refuses = Fake { throw LlmException("нет") }
+        try { chain("chatgpt" to refuses).ask(); fail() } catch (_: LlmException) { }
+        assertEquals(1, refuses.asked)
+    }
+
     @Test fun halfAnAnswerIsNotBegunAnew() {
         val spare = Fake { "другой ответ" }
         val broken = object : Model {

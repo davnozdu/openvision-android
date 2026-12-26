@@ -9,11 +9,14 @@ import android.os.Process
 import android.util.Log
 import com.davnozdu.openvision.text.LocalCommand
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
 /** Keeps the microphone open and turns speech into utterances, all on one thread of its own. */
 class Listener(
     private val models: SpeechModels,
     private val headset: AudioDeviceInfo?,
+    /** Words that are likely to be said. */
+    private val hints: String,
     private val onSound: (pcm: ShortArray, n: Int) -> Unit,
     private val onReady: () -> Unit,
     private val onLive: (String) -> Unit,
@@ -51,7 +54,7 @@ class Listener(
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Микрофон занят" }
             onReady()
             // Loading takes a third of a second: what is said meanwhile waits in the buffer of the microphone.
-            NativeAsr(models.asr, models.vad, threads = 2).use { asr -> asr.reset(languages); listen(asr, mic) }
+            NativeAsr(models.asr, models.vad, threads = 2).use { asr -> anew(asr); listen(asr, mic) }
         } catch (t: Throwable) {
             Log.e(TAG, "listening failed", t)
             if (running) onError(t.message ?: "Ошибка микрофона")
@@ -60,6 +63,9 @@ class Listener(
             recorder?.release()
         }
     }
+
+    /** The hints are for commands in Russian; a talk that is translated is about anything. */
+    private fun anew(asr: NativeAsr) = languages.let { asr.reset(it, if (it == RUSSIAN) hints else "") }
 
     private fun listen(asr: NativeAsr, mic: AudioRecord) {
         // 80 ms: the noise suppression of the phone (NoiseAnd) works by 40 ms and gives whole blocks back without delay.
@@ -74,10 +80,17 @@ class Listener(
             // A session keeps state for as long as it lives; start afresh now and then while nobody speaks.
             if (resetAsked || (sinceReset > MAX_SESSION && assembler.live.isEmpty())) {
                 resetAsked = false; sinceReset = 0
-                asr.reset(languages); assembler.reset(); assembler.language = "ru"
+                anew(asr); assembler.reset(); assembler.language = "ru"
             }
             sinceReset += n
-            val utterance = assembler.accept(asr.push(chunk, n), n * 1000 / NativeAsr.RATE)
+            var level = 0L
+            for (i in 0 until n) level += abs(chunk[i].toInt())
+            var utterance = assembler.accept(asr.push(chunk, n), n * 1000 / NativeAsr.RATE, (level / n).toInt())
+            if (utterance == null && assembler.stuck) {
+                Log.i(TAG, "the phrase is whole, not waiting for more")
+                utterance = assembler.close(asr.finish())
+                anew(asr); sinceReset = 0
+            }
             if (resetAsked) continue
             val live = assembler.live
             if (utterance != null) onUtterance(utterance, assembler.language)

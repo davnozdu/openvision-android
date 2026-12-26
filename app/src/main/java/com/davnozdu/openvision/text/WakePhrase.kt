@@ -23,6 +23,8 @@ class WakePhrase(phrases: String) {
 
     private fun normal(word: String) = when (val w = word.lowercase().replace('ё', 'е')) {
         "ok", "okay", "ок", "о'кей", "окэй" -> "окей"
+        // The recogniser drops the short ending.
+        "рай" -> "рая"
         else -> w
     }
 

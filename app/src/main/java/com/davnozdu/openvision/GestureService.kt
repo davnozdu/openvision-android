@@ -105,14 +105,14 @@ class GestureService : LifecycleService() {
         if (now < passUntil) return false
         val once = event.keyCode in ONCE
         if (once && headset.active) { taken = event.keyCode; headset.stop(); return true }
+        // It rings, or people are talking: a touch takes the call or ends it.
+        if (Callee.onThePhone(this)) return false
         // One touch in the middle of a talk with Raya ends it; otherwise it is the player's.
         if (once && Assistant.state.value.stage.let { it == Stage.LISTENING || it == Stage.THINKING || it == Stage.SPEAKING }) {
             taken = event.keyCode
             if (event.repeatCount == 0) AssistantService.tap(this)
             return true
         }
-        // In a phone call every touch belongs to the call.
-        if (Callee.onThePhone(this)) return false
         val settings = Settings(this)
         // Android does not say whose button it was: while the glasses are there, it is theirs.
         val glasses = SoundService.glasses(audio)

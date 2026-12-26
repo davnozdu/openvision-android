@@ -5,6 +5,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -78,23 +79,36 @@ class Speaker(scope: CoroutineScope, models: SpeechModels) {
         scope.launch(Dispatchers.IO) {
             try {
                 for (sound in sounds) {
-                    play(sound)
+                    // Without a sound path there is no voice this time, but the next phrase gets a new one.
+                    try { play(sound) } catch (e: RuntimeException) { if (e is CancellationException) throw e; Log.e(TAG, "no sound", e); lose() }
                     waiting.update { it - 1 }
                 }
             } finally { opened?.release() }
         }
     }
 
+    private fun lose() { opened?.release(); opened = null; written = 0 }
+
     private suspend fun play(sound: Phrase) {
         val pcm = sound.pcm!!
         if (pcm.isEmpty() || sound.generation != generation.get()) return
-        val track = track()
+        var track = track()
         track.play()
         var at = 0
+        var again = true
         while (at < pcm.size) {
             if (sound.generation != generation.get()) { empty(track); return }
             val n = track.write(pcm, at, min(STEP, pcm.size - at))
-            if (n <= 0) { Log.e(TAG, "playback failed: $n"); return }
+            if (n <= 0) {
+                // The headset has gone, and its path with it: the rest is said on a new one.
+                Log.e(TAG, "playback failed: $n")
+                lose()
+                if (!again) return
+                again = false
+                track = track()
+                track.play()
+                continue
+            }
             at += n
             written += n
         }

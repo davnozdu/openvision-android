@@ -50,6 +50,8 @@ sealed interface LocalCommand {
     data class Recall(val about: String, val sound: Boolean = false) : LocalCommand
 
     companion object {
+        /** What a timer says when it is over. */
+        const val TIMER = "Время вышло"
         val WEEK = listOf("sun", "mon", "tue", "wed", "thu", "fri", "sat")
         private val filler = setOf("рая", "ну", "пожалуйста", "окей", "слушай", "скажи", "подскажи", "мне", "давай", "а", "сейчас", "быстро")
         private val small = listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
@@ -79,8 +81,13 @@ sealed interface LocalCommand {
 
         private val look = Regex("^(?:(?:сделай|сними|снимай) (?:фото|фотку|фотографию|снимок)|сфотографируй|сфоткай|посмотри)(?: это)? .*(?:посоветуй|порекомендуй|разбери|подбери|выбери|помоги|скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|что|кто|как(?:ой|ая|ое|ие)?|сколько|где)(?: |$)")
 
+        private val dangling = Regex("(?:^| )(?:в|во|на|к|ко|с|со|у|о|об|от|из|за|под|для|до|про|через|и|а|но|или|что|чтобы|если|мой|мою|моё|моего)$")
+
         /** How long to wait for more words after these. A plain command has nothing to add to it; after «сделай фото» often comes «и скажи, что там». */
-        fun graceMs(said: String): Int {
+        fun graceMs(heard: String): Int {
+            val said = Misheard.mend(heard)
+            // «Поставь таймер на…»: such a word is never the last one.
+            if (dangling.containsMatchIn(ModelAnswer.plain(said))) return 1500
             val key = Keyword.of(said)
             if (key?.word == Keyword.QUESTION || key?.word == Keyword.NOTE) return 700
             if (key?.word == Keyword.HOME || (key?.word == Keyword.PHONE || key?.word == Keyword.LOOK) && key.rest.isNotEmpty()) return 300
@@ -89,9 +96,12 @@ sealed interface LocalCommand {
             if (key?.word == Keyword.KEEP) return if (key.rest.isEmpty()) 700 else 1500
             val text = key?.rest ?: said
             if (VoiceCommand.of(text) != null) return 0
-            return when (of(text)) {
+            return when (val order = of(text)) {
                 Time, Date, Battery, Place, MissedCalls, NewMessages, is Torch, is Media, is Calm, is Wifi, is Brighter, Playing -> 0
-                is Photo, is Calendar, is Seek, is Bright, is Sleep -> 300
+                is Photo, is Calendar, is Seek, is Bright, is Sleep, is Volume, is Cancel, ListReminders -> 300
+                // «Открой домашнюю…» may be the beginning of a longer name.
+                is OpenApp -> if (Slots.app(text) != null) 300 else 700
+                is Remind -> if (order.text == TIMER) 300 else 700
                 else -> 700
             }
         }
@@ -153,11 +163,11 @@ sealed interface LocalCommand {
                 re("^что( у меня)?( есть)? (сегодня|завтра|послезавтра)( в календаре| по планам| запланировано)?$|^(какие )?(планы|дела|встречи) на (сегодня|завтра|послезавтра)$|^чем я занят (сегодня|завтра|послезавтра)$").matches(text) ->
                     Calendar(if ("послезавтра" in text) 2 else if ("завтра" in text) 1 else 0)
                 re("^(включи|зажги|выключи|погаси|отключи) (фонарик|фонарь)( на телефоне)?$|^посвети( под ноги)?$").matches(text) -> Torch(re("^(включи|зажги|посвети)").containsMatchIn(text))
-                re("^((включи|поставь|переключи|верни)( на)? )?(следующ|предыдущ)[а-я]+ (трек|песн[юя]|композици[юя])$").matches(text) -> Media(if ("следующ" in text) "next" else "prev")
+                re("^((включи|поставь|переключи|верни)( на)? )?(следующ|предыдущ)[а-я]+ (трек|песн[юя]|композици[юя])$|^следующ(ий|ая)$").matches(text) -> Media(if ("следующ" in text) "next" else "prev")
                 re("^(поставь )?(музыку )?(на )?паузу?$").matches(text) -> Media("pause")
                 re("^(позвони|набери|звони|вызови) .+").matches(text) -> Call(text)
                 else -> {
-                    timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, "Время вышло") } }
+                    timer.matchEntire(text)?.let { m -> return minutes(m.groupValues[1].ifEmpty { m.groupValues[2] })?.let { Remind(it, TIMER) } }
                     remind.matchEntire(text)?.let { m -> minutes(m.groupValues[1])?.let { Remind(it, m.groupValues[2]) } } ?: particular(utterance)
                 }
             }
