@@ -78,7 +78,11 @@ class ToolsTest {
         assertEquals("Буду в 18:30, дом 12", Phone.withoutCodes("Буду в 18:30, дом 12"))
     }
 
-    @Test fun toolListIsValid() = assertEquals(8, Tools.LIST.length())
+    @Test fun toolListIsValid() {
+        val names = (0 until Tools.LIST.length()).map { Tools.LIST.getJSONObject(it).getJSONObject("function").getString("name") }
+        assertEquals(9, names.distinct().size)
+        assertTrue("calculate" in names && "web_search" in names)
+    }
 
     @Test fun notesSurviveTheFile() {
         val all = listOf(Note(2, "Встреча", "Итог", "раз\nдва"), Note(1, "Код", "12"))
