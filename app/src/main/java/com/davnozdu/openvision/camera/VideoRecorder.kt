@@ -129,7 +129,7 @@ class VideoRecorder(private val context: Context, @Volatile private var keep: Bo
                 at += n
                 drain(encoder)
             }
-        } catch (e: IllegalStateException) { fail(e) }
+        } catch (e: IOException) { fail(e) } catch (e: IllegalStateException) { fail(e) }
     }
 
     /** true: that was the last of it. */

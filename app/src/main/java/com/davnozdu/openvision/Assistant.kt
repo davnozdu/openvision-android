@@ -1263,7 +1263,7 @@ class Assistant(
         val facts = if (shown != null) "" else tools.facts(question)
         if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
         val asked = if (facts.isEmpty()) turn.first() else LlmClient.message("user", "$question\n\n[Данные с телефона к этому вопросу]\n$facts")
-        if (shown == null && Facts.web(question) && settings.googles && google(question, facts, onText)) return
+        if (shown == null && Facts.web(question) && Facts.of(question).all { it == Facts.PLACE } && settings.googles && google(question, facts, onText)) return
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + asked + turn.drop(1)
             val reply = llm.reply(messages, tools.list(camera = photo == null).takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
@@ -1290,7 +1290,7 @@ class Assistant(
             }
             // Google's answer is told as it is: asking the AI to tell it again would cost as much time once more.
             val query = calls.singleOrNull()?.takeIf { it.name == "web_search" && shown == null && reply.content.isBlank() }?.arguments?.optString("query")
-            if (query != null && settings.googles && google(question, "Искать: $query" + if (facts.isEmpty()) "" else "\n$facts", onText)) return
+            if (query != null && settings.googles && google(question, "Искать: $query" + if (facts.isEmpty()) "" else "\n\n$facts", onText)) return
             if (reply.content.isNotBlank()) onText("\n")
             var snap: Photo? = null
             for (call in calls) {
@@ -1331,12 +1331,14 @@ class Assistant(
     /** Google looks it up and answers. False when it could not, and nothing has been said yet. */
     private suspend fun google(question: String, facts: String, onText: suspend (String) -> Unit): Boolean {
         val talk = startedAt
+        // The calendar and the notifications are nothing for a search: only the place goes along.
+        val place = facts.split("\n\n").filter { it.startsWith("Где пользователь") || it.startsWith("Искать: ") }.joinToString("\n")
         val before = history.filter { it.optString("role").let { r -> r == "user" || r == "assistant" } && it.opt("content") is String && it.optString("content").isNotBlank() }.takeLast(4)
             .map { (it.optString("role") == "user") to it.optString("content").take(600) }
         var spoke = false
         val began = SystemClock.elapsedRealtime()
         return try {
-            val found = GoogleSearch.ask(settings.googleKey, prompt(searching = true), before, if (facts.isEmpty()) question else "$question\n\n[К этому вопросу]\n$facts") {
+            val found = GoogleSearch.ask(settings.googleKey, prompt(searching = true), before, if (place.isEmpty()) question else "$question\n\n[К этому вопросу]\n$place") {
                 if (!spoke) Log.i(TAG, "Google's first words after ${SystemClock.elapsedRealtime() - began} ms")
                 spoke = true
                 withContext(Dispatchers.Main) { onText(it) }
@@ -1347,7 +1349,8 @@ class Assistant(
             true
         } catch (e: IOException) {
             Log.w(TAG, "Google: ${e.message}")
-            if ((e as? com.davnozdu.openvision.llm.LlmException)?.why == com.davnozdu.openvision.llm.Why.LIMIT) settings.health.ill(Settings.GOOGLE, 60 * 60_000L, e.message.orEmpty())
+            // Refused, not cut off: it is not asked again for an hour, and the question goes the other way at once.
+            if (e is com.davnozdu.openvision.llm.LlmException) settings.health.ill(Settings.GOOGLE, 60 * 60_000L, e.message.orEmpty())
             if (spoke) throw e
             false
         }

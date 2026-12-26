@@ -140,11 +140,11 @@ object Sums {
         private fun term(): BigDecimal {
             var left = power()
             while (true) left = when {
-                eat("*") -> left.multiply(power(), exact)
+                eat("*") -> left.multiply(power(), exact).let { if (s.startsWith("%", at) && !s.startsWith("%o", at)) { at++; it.movePointLeft(2) } else it }
                 eat("/") -> { val by = power(); if (by.signum() == 0) throw Wrong("на ноль делить нельзя"); left.divide(by, exact) }
                 eat("%o") -> left.movePointLeft(2).multiply(term(), exact)
                 // «5% * 200»; after a plus or minus the percents belong to [sum].
-                s.startsWith("%*", at) -> { at++; left.movePointLeft(2) }
+                s.startsWith("%*", at) || s.startsWith("%/", at) -> { at++; left.movePointLeft(2) }
                 else -> return left
             }
         }
