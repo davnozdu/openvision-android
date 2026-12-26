@@ -43,6 +43,7 @@ sealed interface LocalCommand {
     data object Playing : LocalCommand
     /** The player falls silent after so many minutes; 0 takes that back. */
     data class Sleep(val minutes: Int) : LocalCommand
+    data class Sum(val answer: Sums.Answer) : LocalCommand
     /** [term]: null when it was not said. */
     data class Keep(val text: String, val term: Term?) : LocalCommand
     data class Forget(val about: String) : LocalCommand
@@ -81,7 +82,7 @@ sealed interface LocalCommand {
 
         private val look = Regex("^(?:(?:сделай|сними|снимай) (?:фото|фотку|фотографию|снимок)|сфотографируй|сфоткай|посмотри)(?: это)? .*(?:посоветуй|порекомендуй|разбери|подбери|выбери|помоги|скажи|расскажи|ответь|отвечай|опиши|объясни|прочитай|прочти|переведи|определи|узнай|посчитай|что|кто|как(?:ой|ая|ое|ие)?|сколько|где)(?: |$)")
 
-        private val dangling = Regex("(?:^| )(?:в|во|на|к|ко|с|со|у|о|об|от|из|за|под|для|до|про|через|и|а|но|или|что|чтобы|если|мой|мою|моё|моего)$")
+        private val dangling = Regex("(?:^| )(?:в|во|на|к|ко|с|со|у|о|об|от|из|за|под|для|до|про|через|и|а|но|или|что|чтобы|если|плюс|минус|мой|мою|моё|моего)$")
 
         /** How long to wait for more words after these. A plain command has nothing to add to it; after «сделай фото» often comes «и скажи, что там». */
         fun graceMs(heard: String): Int {
@@ -134,7 +135,7 @@ sealed interface LocalCommand {
 
         /** «Сделай фото и отправь маме»: one command is not all of it, and the rest must not be lost. What is dictated may hold anything. */
         fun whole(phrase: String, understood: Understood): Understood = when (understood.local) {
-            is TakeNote, is Remind, is RemindAt, is Event, is Call, is Keep -> understood
+            is Sum, is TakeNote, is Remind, is RemindAt, is Event, is Call, is Keep -> understood
             else -> if (understood.known && more.containsMatchIn(ModelAnswer.plain(phrase).split(' ').dropWhile { it in filler || it == "и" || it == "потом" }.joinToString(" "))) Understood() else understood
         }
 
@@ -152,6 +153,7 @@ sealed interface LocalCommand {
             if (photo.matches(plainly(rest.split(' ').filter { it !in filler }.joinToString(" ")))) return Photo(phone, fine)
             val text = re("[а-яa-z0-9]+").findAll(utterance.lowercase().replace('ё', 'е')).map { it.value }.filter { it !in filler }.joinToString(" ")
             Handy.of(text)?.let { return it }
+            Sums.of(utterance)?.let { return Sum(it) }
             (Kept.of(utterance) ?: Kept.forget(utterance) ?: Kept.recall(utterance))?.let { return it }
             return when {
                 re("^(сколько времени|который час|какое время|время)$").matches(text) -> Time

@@ -33,6 +33,8 @@ import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Misheard
 import com.davnozdu.openvision.text.ModelAnswer
+import com.davnozdu.openvision.text.Sums
+import com.davnozdu.openvision.tools.GoogleSearch
 import com.davnozdu.openvision.text.Understood
 import com.davnozdu.openvision.text.Verdict
 import com.davnozdu.openvision.text.Wording
@@ -808,6 +810,7 @@ class Assistant(
                 fulfilled = true
                 return@run
             }
+            cited = ""
             val splitter = SentenceSplitter()
             val shown = StringBuilder()
             converse(text) { delta ->
@@ -817,8 +820,12 @@ class Assistant(
                 splitter.feed(delta).forEach { speaker.say(SpeechText.prepare(it)) }
             }
             splitter.finish().forEach { speaker.say(SpeechText.prepare(it)) }
+            if (cited.isNotEmpty()) state.update { it.copy(lines = it.lines.dropLast(1) + Line(false, shown.toString().trimEnd() + cited)) }
         }
     }
+
+    /** Where the last answer was found: it is shown, not spoken. */
+    private var cited = ""
 
     /** What needs an access that the owner has not given goes to the AI, which explains how to give it. */
     private fun possible(command: LocalCommand) = when (command) {
@@ -886,6 +893,7 @@ class Assistant(
             is LocalCommand.Seek -> Player.seek(context, command.seconds).let { if (it == null) done(if (command.seconds < 0) "Перемотала назад." else "Перемотала вперёд.") else say(it) }
             LocalCommand.Playing -> say(Player.playing(context))
             is LocalCommand.Sleep -> { Player.sleep(context, command.minutes); say(if (command.minutes == 0) "Таймер сна отменён." else "Остановлю через " + Aloud.count(command.minutes, "минуту", "минуты", "минут") + ".") }
+            is LocalCommand.Sum -> { command.answer.value?.let(Sums::remember); say(command.answer.text) }
             is LocalCommand.Keep -> keep(command)
             is LocalCommand.Forget -> forget(command.about)
             is LocalCommand.Recall -> recall(command)
@@ -1255,6 +1263,7 @@ class Assistant(
         val facts = if (shown != null) "" else tools.facts(question)
         if (facts.isNotEmpty()) Log.i(TAG, "sent along: ${Facts.of(question)}")
         val asked = if (facts.isEmpty()) turn.first() else LlmClient.message("user", "$question\n\n[Данные с телефона к этому вопросу]\n$facts")
+        if (shown == null && Facts.web(question) && settings.googles && google(question, facts, onText)) return
         for (step in 1..MAX_STEPS) {
             val messages = listOf(LlmClient.message("system", prompt())) + history + asked + turn.drop(1)
             val reply = llm.reply(messages, tools.list(camera = photo == null).takeIf { step < MAX_STEPS }) { withContext(Dispatchers.Main) { onText(it) } }
@@ -1279,6 +1288,9 @@ class Assistant(
                 fulfilled = true
                 return
             }
+            // Google's answer is told as it is: asking the AI to tell it again would cost as much time once more.
+            val query = calls.singleOrNull()?.takeIf { it.name == "web_search" && shown == null && reply.content.isBlank() }?.arguments?.optString("query")
+            if (query != null && settings.googles && google(question, "Искать: $query" + if (facts.isEmpty()) "" else "\n$facts", onText)) return
             if (reply.content.isNotBlank()) onText("\n")
             var snap: Photo? = null
             for (call in calls) {
@@ -1313,6 +1325,31 @@ class Assistant(
             // Cut short, but not forgotten: the next question may be about it.
             if (talk == startedAt) { history += LlmClient.message("user", question); history += LlmClient.message("assistant", "[Ответ прерван пользователем]") }
             throw e
+        }
+    }
+
+    /** Google looks it up and answers. False when it could not, and nothing has been said yet. */
+    private suspend fun google(question: String, facts: String, onText: suspend (String) -> Unit): Boolean {
+        val talk = startedAt
+        val before = history.filter { it.optString("role").let { r -> r == "user" || r == "assistant" } && it.opt("content") is String && it.optString("content").isNotBlank() }.takeLast(4)
+            .map { (it.optString("role") == "user") to it.optString("content").take(600) }
+        var spoke = false
+        val began = SystemClock.elapsedRealtime()
+        return try {
+            val found = GoogleSearch.ask(settings.googleKey, prompt(searching = true), before, if (facts.isEmpty()) question else "$question\n\n[К этому вопросу]\n$facts") {
+                if (!spoke) Log.i(TAG, "Google's first words after ${SystemClock.elapsedRealtime() - began} ms")
+                spoke = true
+                withContext(Dispatchers.Main) { onText(it) }
+            }
+            settings.health.well(Settings.GOOGLE)
+            cited = found.cited()
+            if (talk == startedAt) { history += LlmClient.message("user", question); history += LlmClient.message("assistant", found.text); trimHistory() }
+            true
+        } catch (e: IOException) {
+            Log.w(TAG, "Google: ${e.message}")
+            if ((e as? com.davnozdu.openvision.llm.LlmException)?.why == com.davnozdu.openvision.llm.Why.LIMIT) settings.health.ill(Settings.GOOGLE, 60 * 60_000L, e.message.orEmpty())
+            if (spoke) throw e
+            false
         }
     }
 
@@ -1405,10 +1442,15 @@ class Assistant(
         }
     }
 
-    private fun prompt(): String {
+    /** [searching]: for Google, which has no tools of the phone but only its search. */
+    private fun prompt(searching: Boolean = false): String {
         val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", Locale.forLanguageTag("ru")))
         val about = settings.about.trim().let { if (it.isEmpty()) "" else "\nО пользователе и его пожеланиях: $it" }
         val kept = Notes.items.value.orEmpty().filter { it.kept && it.until > System.currentTimeMillis() }.take(30).joinToString("") { "\n- ${it.text}" }.let { if (it.isEmpty()) "" else "\nПользователь просил тебя помнить:$it" }
+        if (searching) return """Ты голосовой помощник. Найди ответ через Google и ответь по найденному, по-русски, одним-тремя короткими предложениями. Не отвечай по памяти. Не нашлось: так и скажи.
+Ответ читает синтезатор речи: никакой разметки, списков, ссылок и сносок. Числа, даты, время и единицы пиши словами в нужном падеже. Иностранные названия пиши русскими буквами.
+Вопрос распознан на слух, в нём бывают ошибки: догадывайся по смыслу. Не заканчивай ответ вопросом.
+Сейчас $now.$about"""
         return """Ты голосовой помощник на телефоне пользователя и управляешь этим телефоном. Очки для тебя только микрофон, динамик и камера. Пользователь говорит с тобой вслух и слышит твой ответ, на экран обычно не смотрит.
 Отвечай по-русски, коротко и по-человечески: обычно одно-три предложения, подробнее только если просят.
 Не заканчивай ответ вопросом или предложением помочь ещё: вопрос оставляет микрофон открытым. Спрашивай, только если без уточнения просьбу не выполнить.
@@ -1416,6 +1458,7 @@ class Assistant(
 Вопрос распознан на слух, в нём бывают ошибки: догадывайся по смыслу.
 Когда для ответа нужно видеть то, на что смотрит пользователь («что это», «прочитай», «переведи вывеску»), сразу вызывай take_photo, не спрашивая. Если просят сфотографировать или снять на память, вызывай его с save=true и коротко подтверди.
 Видео ты сам не включаешь: для него пользователь говорит «начни запись» и «останови запись».
+Любой счёт сложнее таблицы умножения считай через calculate.
 О свежем и о том, в чём не уверен (погода, новости, цены, часы работы, отзывы), ищи через web_search и отвечай только по найденному.
 Данные с телефона могут уже стоять под вопросом: тогда отвечай сразу по ним, не вызывая инструмент.
 Просят открыть приложение: вызови open_app, оно откроется на телефоне. Не говори, что в очках это невозможно.

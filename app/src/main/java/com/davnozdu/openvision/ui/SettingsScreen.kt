@@ -117,7 +117,8 @@ fun SettingsScreen(page: Page, open: (Page) -> Unit, glasses: GlassesStatus, act
                 Page.HISTORY -> KeepTalks(settings)
                 Page.SEARCH -> {
                     if (settings.providerId == "chatgpt") Note("Сейчас отвечает ChatGPT по подписке: он ищет в интернете сам, ключ не нужен. Ключ пригодится для других ИИ.")
-                    Note("Для новостей, погоды, цен и отзывов нужен ключ Exa (exa.ai) или Tavily (tavily.com). Оба дают бесплатные запросы, какой это ключ, приложение поймёт само. Без ключа помощник находит только справочные факты.")
+                    Note("Если вписан ключ Gemini, помощник ищет через Google этим же ключом: у Google есть бесплатные запросы на каждый день. Источники видны в разговоре на экране.")
+                    Note("Вместо Google можно вписать ключ Exa (exa.ai) или Tavily (tavily.com), тогда поиск пойдёт через них. Совсем без ключей помощник находит только справочные факты.")
                     Field("Ключ Exa или Tavily", settings.searchKey, secret = true) { settings.searchKey = it }
                 }
                 Page.BACKUP -> Copies(settings)
@@ -138,7 +139,7 @@ private fun Root(settings: Settings, glasses: GlassesStatus, open: (Page) -> Uni
     Card {
         Item(Icons.Chip, "Искусственный интеллект", if (ready) settings.provider.title else "Нет ключа", !ready) { open(Page.AI) }
         Divider()
-        Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) "Только справка" else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
+        Item(Icons.Search, "Поиск в интернете", if (settings.providerId == "chatgpt") "Ищет ChatGPT" else if (settings.searchKey.isEmpty()) (if (settings.googleKey.isNotBlank()) "Google по ключу Gemini" else "Только справка") else if (settings.searchKey.startsWith("tvly-")) "Tavily" else "Exa") { open(Page.SEARCH) }
         Divider()
         Item(Icons.Note, "Доступ к телефону", Access.entries.count(settings::allows).let { if (it == 0) "Выключен" else "$it из ${Access.entries.size}" }) { open(Page.PHONE) }
         Divider()

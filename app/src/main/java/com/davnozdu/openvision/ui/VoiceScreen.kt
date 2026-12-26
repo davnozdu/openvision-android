@@ -128,7 +128,7 @@ private fun LastWords(state: AssistantState) {
     LaunchedEffect(state.lines.lastOrNull()) { scroll.animateScrollTo(scroll.maxValue) }
     Column(Modifier.fillMaxWidth().heightIn(max = 150.dp).clip(RoundedCornerShape(20.dp)).background(Palette.Card).border(1.dp, Palette.Line, RoundedCornerShape(20.dp))
         .verticalScroll(scroll).padding(16.dp), Arrangement.spacedBy(6.dp)) {
-        for (line in state.lines.takeLast(2)) Text(line.text, color = if (line.fromUser) Palette.Muted else Color.White)
+        for (line in state.lines.takeLast(2)) Text(linked(line.text), color = if (line.fromUser) Palette.Muted else Color.White)
     }
 }
 

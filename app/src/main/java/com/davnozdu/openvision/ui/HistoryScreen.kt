@@ -116,7 +116,7 @@ private fun Opened(c: Conversation, onBack: () -> Unit, onDelete: () -> Unit) = 
                     Surface(Modifier.widthIn(max = 320.dp), RoundedCornerShape(18.dp), if (line.fromUser) MaterialTheme.colorScheme.primaryContainer else Palette.Card) {
                         Column {
                             for (media in line.media) Media(media) { shown = it }
-                            if (line.text.isNotBlank()) Text(line.text.trim(), Modifier.padding(14.dp, 10.dp))
+                            if (line.text.isNotBlank()) Text(linked(line.text.trim()), Modifier.padding(14.dp, 10.dp))
                         }
                     }
                 }

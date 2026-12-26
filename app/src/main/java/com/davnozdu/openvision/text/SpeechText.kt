@@ -11,11 +11,24 @@ object SpeechText {
         t = re("(?m)^\\s*[-•]\\s+").replace(t, "")
         t = re("(\\d)[ \\u00a0\\u202f](?=\\d{3}(?!\\d))").replace(t, "$1")
         t = re("(\\d+):(\\d{2})(?!\\d)").replace(t) { m -> m.groupValues[1] + " " + minutes(m.groupValues[2]) }
-        t = re("(\\d+)[.,](\\d+)").replace(t, "$1 и $2")
+        t = re("(\\d+)[.,](\\d+)(?![.,]?\\d)").replace(t) { m -> decimal(m.groupValues[1], m.groupValues[2]) }
         t = re("(?<=^|[\\s(])[-−–](?=\\d)").replace(t, "минус ")
         for ((sign, word) in signs) t = t.replace(sign, " $word ")
         t = re("[A-Za-z]+").replace(t) { latin(it.value) }
         return t.replace(re("[ \\t\\u00a0]+"), " ").replace(re(" (?=[.,!?…;:])"), "").trim()
+    }
+
+    /** «3,5» → «3 целых 5 десятых»: «3 и 5» are two numbers. A long tail is read by its digits. */
+    private fun decimal(whole: String, part: String): String {
+        val kind = listOf("десят", "сот", "тысячн").getOrNull(part.length - 1)
+        if (kind == null || whole.length > 9) return "$whole и " + part.toList().joinToString(" ")
+        fun one(n: String) = n.endsWith("1") && !n.endsWith("11")
+        fun count(n: String) = n.trimStart('0').ifEmpty { "0" }.let { v ->
+            // «одна», «две»: the voice itself would say «один», «два».
+            val tail = when { v.endsWith("11") || v.endsWith("12") -> null; v.endsWith("1") -> "одна"; v.endsWith("2") -> "две"; else -> null }
+            if (tail == null) v else (v.dropLast(1) + "0").trimStart('0').let { if (it.isEmpty()) tail else "$it $tail" }
+        }
+        return count(whole) + (if (one(whole)) " целая " else " целых ") + count(part) + " " + kind + if (one(part)) "ая" else "ых"
     }
 
     private fun minutes(m: String) = when { m == "00" -> "ровно"; m[0] == '0' -> "ноль ${m[1]}"; else -> m }

@@ -50,6 +50,7 @@ data class Understood(val voice: VoiceCommand? = null, val local: LocalCommand? 
             is LocalCommand.Seek -> (if (local.seconds < 0) "перемотать назад" else "перемотать вперёд") + " на ${kotlin.math.abs(local.seconds)} с"
             LocalCommand.Playing -> "сказать, что играет"
             is LocalCommand.Sleep -> if (local.minutes == 0) "отменить таймер сна" else "остановить плеер через ${local.minutes} мин"
+            is LocalCommand.Sum -> "посчитать: ${local.answer.text}"
             is LocalCommand.Keep -> "запомнить: ${local.text}"
             is LocalCommand.Forget -> "забыть: ${local.about}"
             is LocalCommand.Recall -> "сказать, что она помнит"

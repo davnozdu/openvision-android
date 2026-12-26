@@ -8,6 +8,7 @@ import com.davnozdu.openvision.text.Facts
 import com.davnozdu.openvision.text.Learned
 import com.davnozdu.openvision.text.LocalCommand
 import com.davnozdu.openvision.text.Slots
+import com.davnozdu.openvision.text.Sums
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -35,7 +36,8 @@ class Tools(private val context: Context, private val settings: Settings) {
     }
 
     suspend fun run(name: String, args: JSONObject): String = when (name) {
-        "web_search" -> WebSearch.search(args.optString("query"), settings.searchKey)
+        "web_search" -> (if (settings.searchKey.isEmpty()) byPlan(args.optString("query")) else null) ?: WebSearch.search(args.optString("query"), settings.searchKey)
+        "calculate" -> try { Sums.count(args.optString("expression")).let { Sums.aloud(it)?.removeSuffix(".") ?: it.round(java.math.MathContext(15)).toString() } } catch (e: ArithmeticException) { "Не посчитано: ${e.message}" }
         "set_reminder" -> remind(args)
         "list_reminders" -> Reminders.load(context).sortedBy { it.at }.joinToString("\n") { "№${it.id}, ${time(it.at)}: ${it.text}" }.ifEmpty { "Напоминаний нет" }
         "cancel_reminder" -> if (Reminders.remove(context, args.optInt("id"))) "Отменено" else "Такого напоминания нет"
@@ -54,6 +56,14 @@ class Tools(private val context: Context, private val settings: Settings) {
         "find_contact", "call", "read_sms", "recent_calls" -> phone.run(name, args)
         "read_calendar", "add_event", "read_notifications", "where_am_i", "battery" -> device.run(name, args)
         else -> "Нет такого инструмента"
+    }
+
+    /** Looked up by ChatGPT within its plan; null when there is none, or it does not answer. */
+    private suspend fun byPlan(query: String): String? {
+        val plan = settings.planned() ?: return null
+        val search = JSONArray(LIST.toString()).let { all -> (0 until all.length()).map(all::getJSONObject).filter { it.getJSONObject("function").getString("name") == "web_search" } }
+        val asked = listOf(JSONObject().put("role", "system").put("content", "Найди в интернете и коротко перечисли найденное по-русски. Не отвечай по памяти."), JSONObject().put("role", "user").put("content", query))
+        return try { withTimeoutOrNull(PLAN_MS) { plan.reply(asked, JSONArray(search)) {}.content.trim().ifEmpty { null } } } catch (e: java.io.IOException) { android.util.Log.i("Tools", "ChatGPT did not look it up: ${e.message}"); null }
     }
 
     /** What the question is about, got ready before the AI asks for it. Empty when there is nothing, or it takes too long. */
@@ -126,6 +136,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 
     companion object {
         private const val FACTS_MS = 1500L
+        private const val PLAN_MS = 12_000L
         /** What the phone does alone, for a phrase that it did not understand itself: then it learns this phrase. */
         private val COMMAND = JSONObject().put("type", "function").put("function", JSONObject().put("name", "phone_command")
             .put("description", "Выполнить простую команду телефона. Вызывай один и сразу, если вся просьба означает ровно одну из этих команд и больше ничего: " +
@@ -136,6 +147,7 @@ class Tools(private val context: Context, private val settings: Settings) {
 {"type":"function","function":{"name":"take_photo","description":"Сделать снимок и увидеть то, на что смотрит пользователь. Снимают очки, а если они не подключены, телефон.","parameters":{"type":"object","properties":{"camera":{"type":"string","enum":["phone"],"description":"Только если пользователь сам попросил снять телефоном"},"save":{"type":"boolean","description":"Сохранить снимок в галерею телефона"}},"required":[]}}},
 {"type":"function","function":{"name":"open_app","description":"Открыть приложение на экране телефона. Только если пользователь просит открыть или запустить его.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"Название, как оно подписано на телефоне: Telegram, WhatsApp, Discord"}},"required":["name"]}}},
 {"type":"function","function":{"name":"web_search","description":"Найти в интернете свежие сведения: новости, погоду, цены, часы работы, отзывы.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
+{"type":"function","function":{"name":"calculate","description":"Точно посчитать. Вызывай для любого счёта сложнее таблицы умножения, не считай в уме.","parameters":{"type":"object","properties":{"expression":{"type":"string","description":"Только числа и знаки + - * / ^ ( ) sqrt, например (1200+350)*1.21"}},"required":["expression"]}}},
 {"type":"function","function":{"name":"set_reminder","description":"Поставить таймер или напоминание. Укажи in_minutes для «через…» или at для точного времени.","parameters":{"type":"object","properties":{"text":{"type":"string","description":"О чём напомнить, фразой для произнесения вслух"},"in_minutes":{"type":"number"},"at":{"type":"string","description":"Местное время, 2026-01-31T18:00:00"}},"required":["text"]}}},
 {"type":"function","function":{"name":"list_reminders","description":"Перечислить поставленные таймеры и напоминания.","parameters":{"type":"object","properties":{}}}},
 {"type":"function","function":{"name":"cancel_reminder","description":"Отменить напоминание по номеру из list_reminders.","parameters":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}}},

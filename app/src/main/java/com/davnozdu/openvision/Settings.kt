@@ -63,6 +63,12 @@ class Settings(context: Context) {
     var ownModel by flag("own_model", true)
     /** «Верно?» after a command that the small model understood, until it is learnt. */
     var askRight by flag("ask_right", true)
+    /** Whether a question about something fresh goes to Google by the Gemini key: ChatGPT looks things up itself, within its plan. */
+    val googles: Boolean get() = searchKey.isEmpty() && googleKey.isNotBlank() && (health.rest(GOOGLE) == null || health.due(GOOGLE)) &&
+        !(providerId == "chatgpt" && answers("chatgpt") && health.rest("chatgpt") == null)
+    val googleKey get() = key("gemini")
+    /** ChatGPT's plan when it is there but another AI answers: its search is paid for already. */
+    fun planned(): Model? = if (answers("chatgpt") && health.rest("chatgpt") == null) client("chatgpt") else null
     var searchKey: String
         get() = pasted(secret("search_key"))
         set(v) = keep("search_key", v)
@@ -221,6 +227,8 @@ class Settings(context: Context) {
         /** Services for a live broadcast; an empty address is the owner's own server. */
         class Live(val id: String, val title: String, val url: String)
         val LIVE = listOf(Live("youtube", "YouTube", "rtmps://a.rtmps.youtube.com:443/live2"), Live("twitch", "Twitch", "rtmps://ingest.global-contribute.live-video.net:443/app"), Live("own", "Свой сервер", ""))
+        /** The search of Google among those that may rest, see [Health]. */
+        const val GOOGLE = "google"
         val PROVIDERS = listOf(
             Provider("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-latest", "Быстрый, есть бесплатный лимит"),
             Provider("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-5-6", "Ключ из Claude Console"),
